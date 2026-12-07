@@ -1,0 +1,46 @@
+name: Ubuntu package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ubuntu-release]
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '11.0.100'
+
+      - name: Install Lazarus build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fpc libgtk2.0-dev libcups2-dev xvfb xauth xdotool \
+            cups printer-driver-cups-pdf poppler-utils python3-pil fonts-noto-cjk fonts-noto-core
+
+      - name: Build Lazarus 4.8
+        run: |
+          git clone --depth 1 --branch lazarus_4_8 https://gitlab.com/freepascal.org/lazarus/lazarus.git "$RUNNER_TEMP/lazarus"
+          make -C "$RUNNER_TEMP/lazarus" -j2 lazbuild LCL_PLATFORM=gtk2
+          echo "LAZARUS_DIR=$RUNNER_TEMP/lazarus" >> "$GITHUB_ENV"
+
+      - name: Package Ubuntu x64
+        run: bash Avalonia/build-ubuntu.sh "$RUNNER_TEMP/cheque-ubuntu"
+
+      - name: Verify Linux UI and report bridge
+        run: xvfb-run -a dotnet run --project Avalonia.Tests -c Release
+
+      - name: Verify the release archive
+        run: bash Avalonia/test-ubuntu-package.sh "$RUNNER_TEMP/cheque-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChequeWorkbench-Avalonia-ubuntu-x64
+          path: ${{ runner.temp }}/cheque-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz
+          if-no-files-found: error

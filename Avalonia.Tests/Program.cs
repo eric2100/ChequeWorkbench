@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -43,7 +44,7 @@ try
     if (!completed) throw new TimeoutException("Form regression test timed out.");
     VerifyDownloadProgress().GetAwaiter().GetResult();
     VerifyPortableData(folder.FullName);
-    Console.WriteLine("PASS: cheque form, preview, portable data, keyboard navigation and download progress");
+    Console.WriteLine("PASS: cheque form, print actions, preview, portable data, keyboard navigation, release notes and download progress");
 }
 finally
 {
@@ -86,16 +87,44 @@ static async Task VerifyPreview(string folder)
     Require(window, zoom.SelectedItem is "200%");
     window.MouseWheel(new Point(300, 300), new Vector(0, -1), RawInputModifiers.Control);
     Require(window, zoom.SelectedItem is "150%");
-    var print = Controls<Button>(window).Single(button => button.Content is "選擇印表機並列印");
-    var close = Controls<Button>(window).Single(button => button.Content is "關閉預覽");
-    var details = Controls<global::Avalonia.Controls.Primitives.ToggleButton>(window).Single(button => button.Content is "套印內容");
-    Require(window, zoom.Bounds.Y == details.Bounds.Y && zoom.Bounds.Y == print.Bounds.Y
+    var print = Named<Button>(window, "選擇印表機並列印");
+    var close = Named<Button>(window, "關閉預覽");
+    var details = Named<global::Avalonia.Controls.Primitives.ToggleButton>(window, "套印內容");
+    var hand = Named<global::Avalonia.Controls.Primitives.ToggleButton>(window, "手掌工具");
+    Require(window, zoom.Bounds.Y == details.Bounds.Y && zoom.Bounds.Y == print.Bounds.Y && zoom.Bounds.Y == hand.Bounds.Y
         && print.Bounds.Y == close.Bounds.Y && zoom.Bounds.Height == close.Bounds.Height);
+    Require(window, HasText(window, "✋︎") && HasText(window, "≡") && HasText(window, "⎙") && HasText(window, "×"));
+
+    await Task.Delay(40);
+    var viewport = Named<ScrollViewer>(window, "紙張預覽");
+    viewport.Offset = default;
+    var start = new Point(250, 300);
+    var end = new Point(150, 225);
+    window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+    window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+    window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+    Require(window, viewport.Offset == default);
+    hand.IsChecked = true;
+    window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+    window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+    window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+    Require(window, viewport.Offset == new Vector(100, 75));
+    window.MouseMove(start, RawInputModifiers.None);
+    Require(window, viewport.Offset == new Vector(100, 75));
+    window.MouseDown(end, MouseButton.Left, RawInputModifiers.None);
+    window.MouseMove(new Point(340, 390), RawInputModifiers.LeftMouseButton);
+    window.MouseUp(new Point(340, 390), MouseButton.Left, RawInputModifiers.None);
+    Require(window, viewport.Offset == default);
+
     window.Width = 460;
     await Task.Delay(60);
-    Require(window, zoom.Bounds.Y == details.Bounds.Y && print.Bounds.Y == close.Bounds.Y
+    Require(window, zoom.Bounds.Y == details.Bounds.Y && zoom.Bounds.Y == hand.Bounds.Y && print.Bounds.Y == close.Bounds.Y
         && print.Bounds.Y > zoom.Bounds.Y && print.Bounds.X == zoom.Bounds.X
         && details.Bounds.X == close.Bounds.X);
+    details.IsChecked = true;
+    Require(window, !viewport.IsEffectivelyVisible && hand.IsChecked == false);
+    hand.IsChecked = true;
+    Require(window, viewport.IsEffectivelyVisible);
     print.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Require(window, calls == 1 && HasText(window, "已取消列印。"));
     Press(window, Key.Escape);
@@ -150,6 +179,11 @@ static async Task VerifyForm(string folder)
     Require(window, HasText(window, "請輸入金額。") && Amount(window).IsFocused
         && AmountErrorFrameVisible(window)
         && AutomationProperties.GetHelpText(Amount(window)) == "請輸入金額。");
+    var direct = Action(window, "直接列印");
+    var preview = Action(window, "預覽與列印");
+    Require(window, direct.Parent == preview.Parent && direct.Bounds.X < preview.Bounds.X);
+    Click(window, "直接列印");
+    Require(window, HasText(window, "請輸入金額。") && Amount(window).IsFocused && AmountErrorFrameVisible(window));
     Amount(window).Text = "10001";
     Require(window, HasText(window, "尚未儲存") && !HasText(window, "請輸入金額。")
         && !AmountErrorFrameVisible(window));
@@ -213,7 +247,46 @@ static async Task VerifyForm(string folder)
     Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
     await Task.Delay(40);
     Require(window, window.ActualThemeVariant == ThemeVariant.Dark && HasText(window, "編輯支票 #1"));
+    await VerifyHelpAndUpdate(window);
     window.Close();
+}
+
+static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
+{
+    var help = Named<Button>(window, "說明");
+    var aboutItem = ((MenuFlyout)help.Flyout!).Items.OfType<MenuItem>().Single(item => item.Header is "關於支票套印");
+    aboutItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    await Task.Delay(40);
+    var about = window.OwnedWindows.Single(dialog => dialog.Title == "關於支票套印");
+    Require(about, Controls<HyperlinkButton>(about).Any(link => link.Content is "GitHub 專案"
+        && link.NavigateUri?.AbsoluteUri == "https://github.com/eric2100/ChequeWorkbench"));
+    Controls<Button>(about).Single(button => button.Content is "關閉").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    await Ready(window);
+
+    const string digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    var body = "## 調整項目\n" + string.Join('\n', Enumerable.Repeat("- 保留原有版型", 32));
+    var assets = new[] { new { name = AppUpdate.AssetName, size = 3, digest } };
+    var release = AppUpdate.ReadRelease(JsonSerializer.Serialize(new { tag_name = "v99.2.0", body, assets }));
+    var empty = AppUpdate.ReadRelease(JsonSerializer.Serialize(new { tag_name = "v99.2.0", assets }));
+    Require(window, release?.Notes == body && empty?.Notes == "");
+    foreach (var (update, expected) in new[] { (release!, "• 保留原有版型"), (empty!, "這個版本沒有提供更新說明。") })
+    {
+        var result = window.ConfirmUpdate(update);
+        await Task.Delay(40);
+        var prompt = window.OwnedWindows.Single(dialog => dialog.Title == "有新版本");
+        var notes = Named<ScrollViewer>(prompt, "更新說明");
+        Require(prompt, HasText(prompt, "更新說明")
+            && notes.Content is SelectableTextBlock text && text.Text!.Contains(expected, StringComparison.Ordinal)
+            && notes.Bounds.Height <= 224);
+        if (update.Notes.Length > 0)
+            Require(prompt, notes.Extent.Height > notes.Viewport.Height);
+        Require(prompt, OperatingSystem.IsLinux()
+            ? Controls<Button>(prompt).Any(button => button.Content is "開啟下載頁面")
+            : Controls<HyperlinkButton>(prompt).Any(link => link.NavigateUri?.AbsoluteUri
+                == "https://github.com/eric2100/ChequeWorkbench/releases/tag/v99.2.0"));
+        Controls<Button>(prompt).Single(button => button.Content is "稍後").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(window, !await result);
+    }
 }
 
 static async Task VerifyDownloadProgress()

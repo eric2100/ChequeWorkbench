@@ -13,12 +13,13 @@ namespace ChequeWorkbench.Avalonia;
 internal static class AppUpdate
 {
     private const string Repository = "eric2100/ChequeWorkbench";
-    internal const string AssetName = "ChequeWorkbench-Avalonia-win-x64.exe";
+    internal static string AssetName => OperatingSystem.IsLinux()
+        ? "ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz" : "ChequeWorkbench-Avalonia-win-x64.exe";
     private static readonly Version Current = typeof(AppUpdate).Assembly.GetName().Version!;
     public static string Version => Current.ToString(3);
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
 
-    internal sealed record Release(string Tag, string Digest, long Size);
+    internal sealed record Release(string Tag, string Digest, long Size, string Notes);
 
     static AppUpdate()
     {
@@ -52,7 +53,11 @@ internal static class AppUpdate
             var size = asset.GetProperty("size").GetInt64();
             if (digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal)
                 && digest[7..].All(Uri.IsHexDigit) && size > 0)
-                return new Release(tag, digest[7..], size);
+            {
+                var notes = root.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String
+                    ? body.GetString()!.Trim() : "";
+                return new Release(tag, digest[7..], size, notes);
+            }
         }
         return null;
     }

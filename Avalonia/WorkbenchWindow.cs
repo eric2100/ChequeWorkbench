@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
@@ -477,6 +478,14 @@ internal sealed partial class WorkbenchWindow : Window
         Status("新增支票。");
     }
 
+    private async Task DirectPrint()
+    {
+        var entry = BuildEntry();
+        Status("正在開啟列印對話框…");
+        var printed = await ReportClient.Print(layout, entry, TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
+        Status(printed ? "已送到列印佇列。" : "已取消列印。");
+    }
+
     private async Task ShowPrintPreview()
     {
         var entry = BuildEntry();
@@ -585,7 +594,8 @@ internal sealed partial class WorkbenchWindow : Window
     private Task<bool> CanDiscard() => !dirty ? Task.FromResult(true) :
         Ask("尚未儲存", "變更還沒儲存。要捨棄這些變更嗎？", "捨棄", "繼續編輯");
 
-    private Task<bool> Ask(string title, string message, string accept, string? cancel = null, Control? input = null)
+    private Task<bool> Ask(string title, string message, string accept, string? cancel = null,
+        Control? input = null, Control? details = null)
     {
         var dialog = new Window
         {
@@ -595,6 +605,7 @@ internal sealed partial class WorkbenchWindow : Window
         var content = new StackPanel { Margin = new Thickness(24), Spacing = 18 };
         content.Children.Add(Heading(title, 20));
         content.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        if (details is not null) content.Children.Add(details);
         if (input is not null) content.Children.Add(input);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         if (cancel is not null)
@@ -604,7 +615,7 @@ internal sealed partial class WorkbenchWindow : Window
             actions.Children.Add(no);
         }
         var yes = new Button { Content = accept, IsDefault = cancel is null || input is not null, Classes = { "command" } };
-        if (cancel is null || input is not null) yes.Classes.Add("primary");
+        if (cancel is null || input is not null || details is not null) yes.Classes.Add("primary");
         yes.Click += (_, _) => dialog.Close(true);
         actions.Children.Add(yes);
         content.Children.Add(actions);
@@ -613,8 +624,46 @@ internal sealed partial class WorkbenchWindow : Window
         return dialog.ShowDialog<bool>(this);
     }
 
-    private static void LaunchRepository() =>
-        Process.Start(new ProcessStartInfo(Repository) { UseShellExecute = true });
+    private static void LaunchRepository() => OpenWebsite(Repository);
+
+    private static void OpenWebsite(string address) =>
+        Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+
+    private static string ReleaseUrl(AppUpdate.Release release) => $"{Repository}/releases/tag/{release.Tag}";
+
+    internal Task<bool> ConfirmUpdate(AppUpdate.Release release)
+    {
+        var display = Regex.Replace(release.Notes, @"(?m)^ {0,3}(?:#{1,6}[ \t]+|[-+*][ \t]+)",
+            match => match.Value.TrimStart().StartsWith('#') ? "" : "• ");
+        display = Regex.Replace(display, @"(?<!\x60)\x60([^\x60\r\n]+)\x60(?!\x60)", "$1");
+        var text = new SelectableTextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(display) ? "這個版本沒有提供更新說明。" : display,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var notes = new ScrollViewer
+        {
+            MaxHeight = 224, Focusable = true, Content = text,
+            HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        };
+        AutomationProperties.SetName(notes, "更新說明");
+        var details = new StackPanel { Spacing = 8 };
+        details.Children.Add(Heading("更新說明", 16, 2));
+        details.Children.Add(new Border
+        {
+            Classes = { "paper", "rule" }, Padding = new Thickness(12),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = notes
+        });
+        var downloadInApp = OperatingSystem.IsWindows();
+        if (downloadInApp) details.Children.Add(new HyperlinkButton
+        {
+            Content = "GitHub 發布頁面", NavigateUri = new Uri(ReleaseUrl(release)),
+            MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
+        });
+        return downloadInApp
+            ? Ask("有新版本", $"要下載並安裝 {release.Tag} 嗎？", "下載並安裝", "稍後", details: details)
+            : Ask("有新版本", $"{release.Tag} 已提供 Ubuntu 版。", "開啟下載頁面", "稍後", details: details);
+    }
 
     private async Task CheckUpdate(bool manual)
     {
@@ -643,7 +692,13 @@ internal sealed partial class WorkbenchWindow : Window
             if (manual) Status("目前沒有新版可下載。");
             return;
         }
-        if (!await CanDiscard() || !await Ask("有新版本", $"要下載並安裝 {release.Tag} 嗎？", "下載並安裝", "稍後")) return;
+        if (!await CanDiscard() || !await ConfirmUpdate(release)) return;
+        if (OperatingSystem.IsLinux())
+        {
+            OpenWebsite(ReleaseUrl(release));
+            Status("已開啟 GitHub 下載頁面。");
+            return;
+        }
         Status("正在下載更新…");
         try { await AppUpdate.Install(release, ShowDownloadProgress); }
         finally { downloadProgress.IsVisible = false; }

@@ -25,15 +25,17 @@ internal sealed class PrintPreviewWindow : Window
         Focusable = true
     };
     private readonly Image sheet = new() { Stretch = Stretch.Fill };
+    private readonly Border paperSurface = new() { Background = Brushes.Transparent, Padding = new Thickness(24) };
     private readonly ComboBox zoom = new() { MinWidth = 118, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBlock feedback = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock scale = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border detailPane = new() { Classes = { "paper", "rule" } };
-    private readonly Button print = new() { Content = "選擇印表機並列印", Classes = { "command", "primary" } };
-    private readonly Button close = new() { Content = "關閉預覽", Classes = { "command" } };
+    private readonly Button print = new() { Classes = { "command", "primary" } };
+    private readonly Button close = new() { Classes = { "command" } };
+    private readonly ToggleButton hand = new() { VerticalContentAlignment = VerticalAlignment.Center };
     private readonly ToggleButton details = new()
     {
-        Content = "套印內容", IsChecked = true, VerticalContentAlignment = VerticalAlignment.Center
+        IsChecked = true, VerticalContentAlignment = VerticalAlignment.Center
     };
     private readonly Grid toolbar = new() { ColumnSpacing = 8, RowSpacing = 8 };
     private readonly Grid body = new() { ColumnDefinitions = new ColumnDefinitions("*,280") };
@@ -41,6 +43,10 @@ internal sealed class PrintPreviewWindow : Window
     private bool compact;
     private bool twoToolbarRows;
     private double zoomFactor;
+    private IPointer? dragPointer;
+    private Point dragStart;
+    private Vector dragOffset;
+    private readonly Cursor handCursor = new(StandardCursorType.Hand);
     private static readonly double[] ZoomFactors = [0, .25, .5, .75, 1, 1.25, 1.5, 2];
 
     public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, Func<IntPtr, Task<bool>> printPage)
@@ -58,10 +64,26 @@ internal sealed class PrintPreviewWindow : Window
         sheet.Source = bitmap;
         AutomationProperties.SetName(sheet, "套印紙張預覽");
         AutomationProperties.SetHelpText(sheet, "可開啟套印內容，用文字核對欄位。");
-        viewport.Content = new Border { Child = sheet, Padding = new Thickness(24) };
+        paperSurface.Child = sheet;
+        viewport.Content = paperSurface;
+        AutomationProperties.SetName(viewport, "紙張預覽");
         sheet.HorizontalAlignment = HorizontalAlignment.Center;
         sheet.VerticalAlignment = VerticalAlignment.Center;
         viewport.SizeChanged += (_, _) => ResizePage();
+        paperSurface.PointerPressed += BeginPan;
+        paperSurface.PointerMoved += Pan;
+        paperSurface.PointerReleased += (_, e) =>
+        {
+            if (e.Pointer == dragPointer && !e.GetCurrentPoint(viewport).Properties.IsLeftButtonPressed)
+            {
+                EndPan();
+                e.Handled = true;
+            }
+        };
+        paperSurface.PointerCaptureLost += (_, e) =>
+        {
+            if (e.Pointer == dragPointer) dragPointer = null;
+        };
         detailPane.BorderThickness = new Thickness(1, 0, 0, 0);
         detailPane.Child = CreateDetails();
         Grid.SetColumn(detailPane, 1);
@@ -70,11 +92,24 @@ internal sealed class PrintPreviewWindow : Window
 
         zoom.ItemsSource = Array.ConvertAll(ZoomFactors, factor => factor == 0 ? "符合視窗" : $"{factor:0%}");
         zoom.SelectedIndex = 0;
-        zoom.SelectionChanged += (_, _) => ResizePage();
+        zoom.SelectionChanged += (_, _) =>
+        {
+            EndPan();
+            ResizePage();
+        };
         AutomationProperties.SetName(zoom, "預覽縮放");
         AutomationProperties.SetHelpText(zoom, "按住 Ctrl 滾動滑鼠滾輪也可縮放紙張。");
         ToolTip.SetTip(zoom, "按住 Ctrl 滾動滑鼠滾輪可縮放");
         AddHandler(PointerWheelChangedEvent, ZoomWithWheel, RoutingStrategies.Tunnel);
+        AutomationProperties.SetHelpText(hand, "開啟後，按住滑鼠左鍵拖曳紙張。");
+        ToolTip.SetTip(hand, "按住滑鼠左鍵拖曳紙張");
+        hand.IsCheckedChanged += (_, _) =>
+        {
+            var enabled = hand.IsChecked == true;
+            paperSurface.Cursor = enabled ? handCursor : null;
+            if (!enabled) EndPan();
+            else if (compact) details.IsChecked = false;
+        };
         details.IsCheckedChanged += (_, _) => ArrangeDetails();
         close.Click += (_, _) => Close();
         print.Click += async (_, _) => await Print();
@@ -111,7 +146,7 @@ internal sealed class PrintPreviewWindow : Window
         Content = shell;
         SizeChanged += (_, change) =>
         {
-            var twoRows = change.NewSize.Width < 560;
+            var twoRows = change.NewSize.Width < 700;
             if (twoToolbarRows != twoRows)
             {
                 twoToolbarRows = twoRows;
@@ -134,6 +169,8 @@ internal sealed class PrintPreviewWindow : Window
             ResizePage();
         };
         Closing += (_, args) => args.Cancel = printing;
+        Deactivated += (_, _) => EndPan();
+        Closed += (_, _) => handCursor.Dispose();
         KeyDown += (_, e) =>
         {
             if (!printing && !zoom.IsDropDownOpen && e.Key == Key.Escape)
@@ -152,7 +189,11 @@ internal sealed class PrintPreviewWindow : Window
 
     private Control CreateToolbar()
     {
-        foreach (var control in new TemplatedControl[] { zoom, details, print, close })
+        SetCommandLabel(hand, "手掌工具", "✋︎");
+        SetCommandLabel(details, "套印內容", "≡");
+        SetCommandLabel(print, "選擇印表機並列印", "⎙");
+        SetCommandLabel(close, "關閉預覽", "×");
+        foreach (var control in new TemplatedControl[] { zoom, hand, details, print, close })
         {
             control.Height = 44;
             control.Padding = new Thickness(12, 7);
@@ -167,16 +208,52 @@ internal sealed class PrintPreviewWindow : Window
         };
     }
 
+    private static void SetCommandLabel(ContentControl control, string label, string symbol)
+    {
+        control.Content = WorkbenchWindow.CommandLabel(label, symbol);
+        AutomationProperties.SetName(control, label);
+    }
+
     private void ArrangeToolbar()
     {
-        toolbar.ColumnDefinitions = new ColumnDefinitions(twoToolbarRows ? "*,*" : "Auto,Auto,Auto,Auto");
+        toolbar.ColumnDefinitions = new ColumnDefinitions(twoToolbarRows ? "*,*,*" : "Auto,Auto,Auto,Auto,Auto");
         toolbar.RowDefinitions = new RowDefinitions(twoToolbarRows ? "Auto,Auto" : "Auto");
-        var columns = toolbar.ColumnDefinitions.Count;
         for (var index = 0; index < toolbar.Children.Count; index++)
         {
-            Grid.SetColumn(toolbar.Children[index], index % columns);
-            Grid.SetRow(toolbar.Children[index], index / columns);
+            var control = toolbar.Children[index];
+            var lowerRow = twoToolbarRows && index >= 3;
+            Grid.SetColumn(control, lowerRow ? (index - 3) * 2 : index);
+            Grid.SetRow(control, lowerRow ? 1 : 0);
+            Grid.SetColumnSpan(control, lowerRow && ReferenceEquals(control, print) ? 2 : 1);
         }
+    }
+
+    private void BeginPan(object? sender, PointerPressedEventArgs e)
+    {
+        if (hand.IsChecked != true || dragPointer is not null || e.Pointer.Type != PointerType.Mouse
+            || !e.GetCurrentPoint(viewport).Properties.IsLeftButtonPressed
+            || (viewport.Extent.Width <= viewport.Viewport.Width && viewport.Extent.Height <= viewport.Viewport.Height))
+            return;
+
+        dragStart = e.GetPosition(viewport);
+        dragOffset = viewport.Offset;
+        dragPointer = e.Pointer;
+        e.Pointer.Capture(paperSurface);
+        e.Handled = true;
+    }
+
+    private void Pan(object? sender, PointerEventArgs e)
+    {
+        if (e.Pointer != dragPointer) return;
+        viewport.Offset = dragOffset + (dragStart - e.GetPosition(viewport));
+        e.Handled = true;
+    }
+
+    private void EndPan()
+    {
+        var pointer = dragPointer;
+        dragPointer = null;
+        if (pointer?.Captured == paperSurface) pointer.Capture(null);
     }
 
     private void ZoomWithWheel(object? sender, PointerWheelEventArgs e)
@@ -219,6 +296,7 @@ internal sealed class PrintPreviewWindow : Window
         Grid.SetColumn(detailPane, compact ? 0 : 1);
         detailPane.IsVisible = visible;
         viewport.IsVisible = !compact || !visible;
+        if (!viewport.IsVisible) hand.IsChecked = false;
         ResizePage();
     }
 

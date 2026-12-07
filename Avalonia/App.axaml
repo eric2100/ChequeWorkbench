@@ -44,7 +44,7 @@
       <Setter Property="Icon" Value="/Assets/ChequeWorkbench.png" />
       <Setter Property="Background" Value="{DynamicResource WorkbenchDesk}" />
       <Setter Property="Foreground" Value="{DynamicResource WorkbenchInk}" />
-      <Setter Property="FontFamily" Value="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI" />
+      <Setter Property="FontFamily" Value="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI, Noto Sans CJK TC" />
       <Setter Property="FontSize" Value="14" />
     </Style>
     <Style Selector="Border.masthead">

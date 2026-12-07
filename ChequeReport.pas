@@ -176,13 +176,19 @@ begin
     Bitmap.SetSize(Round(View.Height*RasterScale), Round(View.Width*RasterScale));
     Bitmap.Canvas.Brush.Color := clWhite;
     Bitmap.Canvas.FillRect(0,0,Bitmap.Width,Bitmap.Height);
+    {$IFDEF LINUX}
+    Bitmap.Canvas.Font.Name := 'Noto Sans CJK TC';
+    {$ELSE}
     Bitmap.Canvas.Font.Name := 'Microsoft JhengHei';
+    {$ENDIF}
     FontHeight := 16*RasterScale;
     PadX := 2*RasterScale;
     PadY := 0;
     if View.Tag = OriginalFormatTag then
     begin
+      {$IFNDEF LINUX}
       Bitmap.Canvas.Font.Name := 'Arial';
+      {$ENDIF}
       for Field := Low(Field) to High(Field) do
         if SameText(View.Name,Fields[Field].Name) then
         begin
@@ -480,7 +486,7 @@ end;
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
   const PdfFile: string): Boolean;
 var Report: TfrReport; Dialog: TPrintDialog; Copies, PdfPrinter: Integer;
-    PreviousHandle: PtrUInt;
+    {$IFDEF WINDOWS}PreviousHandle: PtrUInt;{$ENDIF}
 begin
   Result := False;
   if Printer.Printers.Count = 0 then
@@ -495,6 +501,8 @@ begin
       Dialog.FromPage := 1;
       Dialog.ToPage := 1;
       Dialog.Copies := 1;
+      {$IFDEF LINUX}Dialog.Title := '列印';{$ENDIF}
+      {$IFDEF WINDOWS}
       // The bridge has no visible main form. Keep the dialog above the Avalonia preview.
       PreviousHandle := Application.Handle;
       if OwnerWindow <> 0 then Application.Handle := OwnerWindow;
@@ -503,6 +511,9 @@ begin
       finally
         Application.Handle := PreviousHandle;
       end;
+      {$ELSE}
+      if not Dialog.Execute then Exit;
+      {$ENDIF}
       Copies := Dialog.Copies;
     finally Dialog.Free; end;
   end

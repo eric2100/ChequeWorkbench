@@ -33,11 +33,17 @@ internal static class ReportClient
         var folder = Directory.CreateTempSubdirectory("ChequeReport-");
         try
         {
-            var bridge = Path.Combine(folder.FullName, "ReportBridge.exe");
-            await using (var binary = typeof(ReportClient).Assembly.GetManifestResourceStream("ReportBridge.exe")
-                ?? throw new InvalidOperationException("找不到報表元件，請使用 Build.ps1 建置。"))
-            await using (var executable = File.Create(bridge))
+            var bridge = Path.Combine(AppContext.BaseDirectory, "ReportBridge");
+            if (OperatingSystem.IsWindows())
+            {
+                bridge = Path.Combine(folder.FullName, "ReportBridge.exe");
+                await using var binary = typeof(ReportClient).Assembly.GetManifestResourceStream("ReportBridge.exe")
+                    ?? throw new InvalidOperationException("找不到報表元件，請使用 Build.ps1 建置。");
+                await using var executable = File.Create(bridge);
                 await binary.CopyToAsync(executable);
+            }
+            else if (!File.Exists(bridge))
+                throw new InvalidOperationException("找不到報表元件。請完整解壓縮 Ubuntu 版，或使用 build-ubuntu.sh 建置。");
 
             var request = Path.Combine(folder.FullName, "request.json");
             var response = Path.Combine(folder.FullName, "response.json");

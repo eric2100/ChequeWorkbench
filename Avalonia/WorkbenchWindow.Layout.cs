@@ -106,7 +106,12 @@ internal sealed partial class WorkbenchWindow
         helpMenu.Items.Add(MenuAction("開啟專案網站", () => { LaunchRepository(); return Task.CompletedTask; }));
         helpMenu.Items.Add(MenuAction("關於支票套印", async () =>
         {
-            await Ask("關於支票套印", $"版本 {AppUpdate.Version}　•　Windows x64", "關閉");
+            var platform = OperatingSystem.IsLinux() ? "Ubuntu x64" : "Windows x64";
+            await Ask("關於支票套印", $"版本 {AppUpdate.Version}　•　{platform}", "關閉", details: new HyperlinkButton
+            {
+                Content = "GitHub 專案", NavigateUri = new Uri(Repository),
+                MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
+            });
         }));
         var help = FlyoutCommand("說明", helpMenu);
 
@@ -133,15 +138,20 @@ internal sealed partial class WorkbenchWindow
         DockPanel.SetDock(editTitle, Dock.Top);
         editor.Children.Add(editTitle);
 
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
-        var add = Command("新增支票", "＋", New);
-        var save = Command("儲存紀錄", "✓", Save);
-        add.Margin = save.Margin = new Thickness(0, 0, 8, 0);
-        actions.Children.Add(add);
-        actions.Children.Add(save);
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8 };
+        actions.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { Command("新增支票", "＋", New), Command("儲存紀錄", "✓", Save) }
+        });
+        var direct = Command("直接列印", null, DirectPrint);
         var preview = Command("預覽與列印", "⎙", ShowPrintPreview);
         preview.Classes.Add("primary");
-        actions.Children.Add(preview);
+        actions.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { direct, preview }
+        });
         var editorFooter = new Border
         {
             Classes = { "rule", "command-footer" },
@@ -434,22 +444,25 @@ internal sealed partial class WorkbenchWindow
 
     private Button Command(string label, string? symbol, Func<Task> action)
     {
-        var button = new Button { Content = label, Classes = { "command" } };
-        if (symbol is not null)
-        {
-            button.Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Spacing = 7,
-                Children =
-                {
-                    new TextBlock { Text = symbol, FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }
-                }
-            };
-        }
+        var button = new Button { Content = symbol is null ? label : CommandLabel(label, symbol), Classes = { "command" } };
         AutomationProperties.SetName(button, label);
         button.Click += async (_, _) => await Run(action);
         return button;
+    }
+
+    internal static StackPanel CommandLabel(string label, string symbol)
+    {
+        var icon = new TextBlock
+        {
+            Text = symbol, FontFamily = new FontFamily("Segoe UI Symbol, Segoe UI Emoji, Noto Sans Symbols 2"),
+            FontSize = 16, VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 7,
+            Children = { icon, new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center } }
+        };
     }
 
     private static Button FlyoutCommand(string label, MenuFlyout flyout)
