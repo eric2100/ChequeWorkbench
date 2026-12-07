@@ -4,7 +4,7 @@
 
 ChequeWorkbench is a Windows desktop app for printing cheques and stubs. It switches between bank templates, builds its input form from the selected report, and keeps a local history in SQLite. The Traditional Chinese interface uses LazReport for preview, layout editing, and printing.
 
-[Download the latest Windows x64 release](https://github.com/eric2100/ChequeWorkbench/releases/latest)
+[Download the latest Windows x64 or Ubuntu x64 release](https://github.com/eric2100/ChequeWorkbench/releases/latest)
 
 The [C# Avalonia edition](Avalonia/README.md) can open existing SQLite records and LazReport templates. Starting with v1.3.2, it stores its data in the `data` folder beside the executable by default. The instructions below apply to the Lazarus edition.
 
