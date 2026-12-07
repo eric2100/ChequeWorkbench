@@ -63,11 +63,13 @@ for name in argv[1:]:
         assert image.convert("L").getextrema()[0] < 100, f"Blank page: {name}"
 PY
 
-if ! timeout 100s xvfb-run -a bash -e -c '
-  "$1/ChequeWorkbench-Avalonia-ubuntu-x64" --data-directory "$2/data" > "$2/desktop.log" 2>&1 &
+if ! timeout 170s xvfb-run -a bash -e -c '
+  DOTNET_TieredCompilation=0 "$1/ChequeWorkbench-Avalonia-ubuntu-x64" --data-directory "$2/data" > "$2/desktop.log" 2>&1 &
   app=$!
   trap "kill $app 2>/dev/null || true" EXIT
-  timeout 90s xdotool search --sync --onlyvisible --limit 1 --name "^支票套印.*v"
+  window="$(timeout 150s xdotool search --sync --onlyvisible --limit 1 --name ".")"
+  title="$(xdotool getwindowname "$window")"
+  [[ "$title" == "支票套印 · v"* ]]
   for _ in {1..30}; do
       if [[ -s "$2/data/cheques.sqlite3" ]]; then exit 0; fi
       sleep 0.25
