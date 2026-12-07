@@ -52,7 +52,11 @@ implementation
 uses fpjson, jsonparser;
 
 const
+  {$IFDEF WINDOWS}
   SQLite = 'winsqlite3.dll';
+  {$ELSE}
+  SQLite = 'sqlite3';
+  {$ENDIF}
   SQLRow = 100;
   SQLDone = 101;
 

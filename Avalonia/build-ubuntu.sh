@@ -10,7 +10,7 @@ package_dir="$output_dir/$package_name"
 
 mkdir -p "$settings" "$package_dir" "$source_dir/Avalonia/bin"
 lazbuild=("$lazarus_dir/lazbuild" "--lazarusdir=$lazarus_dir" "--pcp=$settings" --ws=gtk2)
-"${lazbuild[@]}" "--add-package-link=$lazarus_dir/components/lazreport/source/lazreport.lpk"
+"${lazbuild[@]}" --add-package-link "$lazarus_dir/components/lazreport/source/lazreport.lpk"
 "${lazbuild[@]}" --quiet "$source_dir/Avalonia/ReportBridge.lpi"
 chmod +x "$source_dir/Avalonia/bin/ReportBridge"
 

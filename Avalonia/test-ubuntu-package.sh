@@ -3,15 +3,32 @@ set -euo pipefail
 
 archive="$(realpath "$1")"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+queue=""
+trap 'if [[ -n "$queue" ]]; then sudo lpadmin -x "$queue" || true; fi; rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
 package="$work/ChequeWorkbench-Avalonia-ubuntu-x64"
 
+if ! timeout 40s xvfb-run -a bash -e -c '
+  "$1/ChequeWorkbench-Avalonia-ubuntu-x64" --data-directory "$2/data" > "$2/desktop.log" 2>&1 &
+  app=$!
+  trap "kill $app 2>/dev/null || true" EXIT
+  timeout 25s xdotool search --sync --onlyvisible --limit 1 --name "^支票套印.*v"
+  for _ in {1..30}; do
+      if [[ -s "$2/data/cheques.sqlite3" ]]; then exit 0; fi
+      sleep 0.25
+  done
+  exit 1
+' bash "$package" "$work"; then
+    cat "$work/desktop.log"
+    exit 1
+fi
+
 sudo systemctl start cups
-model="$(lpinfo -m | awk 'tolower($0) ~ /cups.pdf/ && !found { print $1; found=1 }')"
+model="$(lpinfo -m | awk '$1 ~ /\/CUPS-PDF_opt\.ppd$/ && !found { print $1; found=1 }')"
 test -n "$model"
-sudo lpadmin -p ChequeTestPDF -E -v cups-pdf:/ -m "$model" -o PageSize=A4
-lpoptions -d ChequeTestPDF -o media=A4
+queue="ChequeTestPDF-$$"
+sudo lpadmin -p "$queue" -E -v cups-pdf:/ -m "$model" -o PageSize=A4
+export LPDEST="$queue"
 mkdir -p "$HOME/PDF"
 
 jq -n --arg destination "$work/preview.png" '{
@@ -43,7 +60,7 @@ jq -e '.printed == true' "$work/print-response.json"
 
 pdf=""
 for _ in {1..30}; do
-    pdf="$(find "$HOME/PDF" -maxdepth 1 -type f -name '*.pdf' -print -quit)"
+    pdf="$(find "$HOME/PDF" -maxdepth 1 -type f -name '*.pdf' -newer "$work/print-request.json" -print -quit)"
     if [[ -n "$pdf" ]] && pdfinfo "$pdf" > "$work/pdf-info.txt" 2>/dev/null; then
         break
     fi

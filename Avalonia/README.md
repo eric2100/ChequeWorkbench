@@ -24,7 +24,7 @@
 下載 `ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz`，解壓縮到自己的資料夾。第一次使用時可在終端機執行：
 
 ```bash
-sudo apt install libx11-6 libice6 libsm6 libfontconfig1 libgtk2.0-0t64 libcups2t64 fonts-noto-cjk fonts-noto-core
+sudo apt install libx11-6 libice6 libsm6 libfontconfig1 libgtk2.0-0t64 libcups2t64 libsqlite3-0 fonts-noto-cjk fonts-noto-core
 tar -xzf ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz
 cd ChequeWorkbench-Avalonia-ubuntu-x64
 ./ChequeWorkbench-Avalonia-ubuntu-x64
@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File .\Build.ps1
 
 以 `-LazarusDir` 指定自訂 Lazarus 安裝目錄。發布檔與授權檔預設輸出到 `bin\publish`，也可用 `-OutputDirectory` 指定新版的獨立目錄。
 
-在 Ubuntu 24.04 上使用 .NET 11 SDK、Free Pascal 3.2.2、GTK 2 和已建置 `lazbuild` 的 Lazarus 4.8 原始碼。從專案根目錄執行：
+在 Ubuntu 24.04 上使用 .NET 11 SDK、Free Pascal 3.2.2、GTK 2 和已建置 `lazbuild` 的 Lazarus 4.8 原始碼。需安裝 `libgtk2.0-dev`、`libcups2-dev` 及 `libsqlite3-dev`。從專案根目錄執行：
 
 ```bash
 LAZARUS_DIR=/path/to/lazarus bash Avalonia/build-ubuntu.sh

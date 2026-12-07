@@ -21,13 +21,13 @@ jobs:
       - name: Install Lazarus build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y fpc libgtk2.0-dev libcups2-dev xvfb xauth xdotool \
+          sudo apt-get install -y fpc libgtk2.0-dev libcups2-dev libsqlite3-dev xvfb xauth xdotool \
             cups printer-driver-cups-pdf poppler-utils python3-pil fonts-noto-cjk fonts-noto-core
 
       - name: Build Lazarus 4.8
         run: |
           git clone --depth 1 --branch lazarus_4_8 https://gitlab.com/freepascal.org/lazarus/lazarus.git "$RUNNER_TEMP/lazarus"
-          make -C "$RUNNER_TEMP/lazarus" -j2 lazbuild LCL_PLATFORM=gtk2
+          make -C "$RUNNER_TEMP/lazarus" lazbuild LCL_PLATFORM=gtk2
           echo "LAZARUS_DIR=$RUNNER_TEMP/lazarus" >> "$GITHUB_ENV"
 
       - name: Package Ubuntu x64
