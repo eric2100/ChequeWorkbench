@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ChequeWorkbench
+Name[zh_TW]=支票套印
+Comment=Fill, preview and print cheques
+Comment[zh_TW]=填寫、預覽及套印支票
+Exec=chequeworkbench
+Icon=chequeworkbench
+Terminal=false
+Categories=Office;Finance;

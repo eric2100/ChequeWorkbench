@@ -21,6 +21,18 @@
 
 ## Ubuntu 24.04 LTS x64
 
+### 安裝包
+
+從 GitHub Releases 下載 `chequeworkbench_1.3.3_amd64.deb`，可用 Ubuntu 的套件安裝程式開啟，或在下載目錄執行：
+
+```bash
+sudo apt install ./chequeworkbench_1.3.3_amd64.deb
+```
+
+安裝後可從應用程式選單開啟「支票套印」，也可在終端機執行 `chequeworkbench`。預設把紀錄與版型放在 `~/.local/share/ChequeWorkbench`。如果有設定 `XDG_DATA_HOME`，則使用該目錄下的 `ChequeWorkbench`。要沿用 Windows 或免安裝版的資料，可先關閉程式，再把舊 `data` 資料夾裡的檔案和子資料夾複製到這個位置。重新安裝或移除套件時，個人資料留在原處。
+
+### 免安裝版
+
 下載 `ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz`，解壓縮到自己的資料夾。第一次使用時可在終端機執行：
 
 ```bash
@@ -30,13 +42,13 @@ cd ChequeWorkbench-Avalonia-ubuntu-x64
 ./ChequeWorkbench-Avalonia-ubuntu-x64
 ```
 
-Ubuntu 透過 CUPS 使用系統印表機。請先從 Ubuntu 的「設定 → 印表機」新增印表機。若你要沿用 Windows 版的資料和版型，先關閉 Windows 版，再把 `data` 整個複製到 Ubuntu 執行檔所在的資料夾。
+免安裝版將資料放在執行檔旁的 `data`。若要沿用 Windows 版的資料與版型，先關閉程式，再把 `data` 整個複製到 Ubuntu 執行檔所在的資料夾。
 
-程式會顯示新版的更新說明並提供 GitHub 下載頁面。更新前先關閉程式，再從新壓縮檔取出新版檔案，沿用原本的 `data` 資料夾。
+Ubuntu 透過 CUPS 使用系統印表機。請先從 Ubuntu 的「設定 → 印表機」新增印表機。程式會顯示新版的更新說明並提供 GitHub 下載頁面。更新前先關閉程式，再安裝新版 `.deb` 或換上新版免安裝檔。
 
 ## 舊資料與更新
 
-預設把 `cheques.sqlite3`、`cheque.lrf` 和 `templates` 放在執行檔旁的 `data` 資料夾。Windows 首次啟動若還沒有 `data`，會從舊位置 `%LOCALAPPDATA%\ChequeWorkbench` 複製既有資料。已有 `data` 時，直接使用裡面的檔案。搬移程式或備份時，先關閉程式，再把程式資料夾和 `data` 一起複製。
+Windows 和 Ubuntu 免安裝版把 `cheques.sqlite3`、`cheque.lrf` 和 `templates` 放在執行檔旁的 `data` 資料夾。Windows 首次啟動若還沒有 `data`，會從舊位置 `%LOCALAPPDATA%\ChequeWorkbench` 複製既有資料。已有 `data` 時，直接使用裡面的檔案。搬移程式或備份時，先關閉程式，再把程式資料夾和 `data` 一起複製。
 
 若要用獨立資料測試，可傳入 `--data-directory "C:\路徑\測試資料"`。
 
@@ -67,6 +79,12 @@ LAZARUS_DIR=/path/to/lazarus bash Avalonia/build-ubuntu.sh
 ```
 
 Ubuntu 壓縮檔預設輸出到 `Avalonia/bin/publish-ubuntu`。
+
+也可用已建好的 Ubuntu 壓縮檔產生 `.deb`。先安裝 `python3-pil`，再從專案根目錄執行：
+
+```bash
+bash Avalonia/build-deb.sh Avalonia/bin/publish-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz 1.3.3
+```
 
 先以原版 `--smoke-test <舊版測試輸出目錄>` 產生 SQLite 和 .lrf 測試資料，再執行 Avalonia 版 `--smoke-test <新版測試輸出目錄> <舊版測試輸出目錄>`。結果寫入新版目錄的 `result.txt`。裝有 Microsoft Print to PDF 時也會產出 PDF。
 
