@@ -19,10 +19,10 @@ public partial class App : Application
         {
             var directory = desktop.Args is ["--data-directory", var supplied]
                 ? supplied : Environment.GetEnvironmentVariable("CHEQUEWORKBENCH_DATA_DIRECTORY");
-            directory = string.IsNullOrWhiteSpace(directory)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChequeWorkbench")
-                : Path.GetFullPath(directory);
-            desktop.MainWindow = new WorkbenchWindow(directory);
+            desktop.MainWindow = string.IsNullOrWhiteSpace(directory)
+                ? new WorkbenchWindow(Path.Combine(AppContext.BaseDirectory, "data"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChequeWorkbench"))
+                : new WorkbenchWindow(Path.GetFullPath(directory));
         }
 
         base.OnFrameworkInitializationCompleted();

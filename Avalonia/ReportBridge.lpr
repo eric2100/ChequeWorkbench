@@ -8,9 +8,11 @@ var
   Request, Reply, Extra: TJSONObject;
   Fields: TJSONArray;
   Field: TReportInput;
+  PreviewFields: TPreviewFields;
+  PreviewField: TPreviewField;
   Entry: TCheque;
   Stream: TFileStream;
-  I: Integer;
+  I, Width, Height: Integer;
   Layout, Destination, ResponseText: string;
 begin
   if ParamCount <> 2 then Halt(2);
@@ -36,7 +38,7 @@ begin
           end;
         'copy': CopyChequeTemplate(Layout,Destination);
         'design': DesignCheque(Layout);
-        'preview', 'verify':
+        'preview', 'prepare-preview', 'print', 'verify':
           begin
             Entry := Default(TCheque);
             ReadDate(Request.Get('stubDate',''),Entry.StubDate);
@@ -49,8 +51,21 @@ begin
             Extra := Request.Objects['extra'];
             for I := 0 to Extra.Count-1 do
               SetExtraValue(Entry,Extra.Names[I],Extra.Items[I].AsString);
-            if Request.Get('operation','') = 'verify' then VerifyReport(Layout,Destination,Entry)
-            else PreviewCheque(Layout,Entry);
+            case Request.Get('operation','') of
+              'verify': VerifyReport(Layout,Destination,Entry);
+              'print': Reply.Add('printed',PrintCheque(Layout,Entry,Request.Get('ownerWindow',Int64(0)),Destination));
+              'prepare-preview':
+                begin
+                  PreparePrintPreview(Layout,Destination,Entry,Width,Height,PreviewFields);
+                  Reply.Add('width',Width);
+                  Reply.Add('height',Height);
+                  Fields := TJSONArray.Create;
+                  Reply.Add('fields',Fields);
+                  for PreviewField in PreviewFields do
+                    Fields.Add(TJSONObject.Create(['label',PreviewField.LabelText,'value',PreviewField.Value]));
+                end;
+              else PreviewCheque(Layout,Entry);
+            end;
           end;
         else raise Exception.Create('未知的報表操作。');
       end;

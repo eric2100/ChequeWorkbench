@@ -1,0 +1,264 @@
+using System;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+
+namespace ChequeWorkbench.Avalonia;
+
+internal sealed class PrintPreviewWindow : Window
+{
+    private readonly PreviewPage page;
+    private readonly Func<IntPtr, Task<bool>> printPage;
+    private readonly ScrollViewer viewport = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        VerticalContentAlignment = VerticalAlignment.Stretch,
+        Focusable = true
+    };
+    private readonly Image sheet = new() { Stretch = Stretch.Fill };
+    private readonly ComboBox zoom = new() { MinWidth = 118, VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBlock feedback = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock scale = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border detailPane = new() { Classes = { "paper", "rule" } };
+    private readonly Button print = new() { Content = "選擇印表機並列印", Classes = { "command", "primary" } };
+    private readonly Button close = new() { Content = "關閉預覽", Classes = { "command" } };
+    private readonly ToggleButton details = new()
+    {
+        Content = "套印內容", IsChecked = true, VerticalContentAlignment = VerticalAlignment.Center
+    };
+    private readonly Grid toolbar = new() { ColumnSpacing = 8, RowSpacing = 8 };
+    private readonly Grid body = new() { ColumnDefinitions = new ColumnDefinitions("*,280") };
+    private bool printing;
+    private bool compact;
+    private bool twoToolbarRows;
+    private double zoomFactor;
+    private static readonly double[] ZoomFactors = [0, .25, .5, .75, 1, 1.25, 1.5, 2];
+
+    public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, Func<IntPtr, Task<bool>> printPage)
+    {
+        this.page = page;
+        this.printPage = printPage;
+        Title = "列印預覽";
+        Width = 1120;
+        Height = 790;
+        MinWidth = 460;
+        MinHeight = 440;
+        Classes.Add("workbench");
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+        sheet.Source = bitmap;
+        AutomationProperties.SetName(sheet, "套印紙張預覽");
+        AutomationProperties.SetHelpText(sheet, "可開啟套印內容，用文字核對欄位。");
+        viewport.Content = new Border { Child = sheet, Padding = new Thickness(24) };
+        sheet.HorizontalAlignment = HorizontalAlignment.Center;
+        sheet.VerticalAlignment = VerticalAlignment.Center;
+        viewport.SizeChanged += (_, _) => ResizePage();
+        detailPane.BorderThickness = new Thickness(1, 0, 0, 0);
+        detailPane.Child = CreateDetails();
+        Grid.SetColumn(detailPane, 1);
+        body.Children.Add(viewport);
+        body.Children.Add(detailPane);
+
+        zoom.ItemsSource = Array.ConvertAll(ZoomFactors, factor => factor == 0 ? "符合視窗" : $"{factor:0%}");
+        zoom.SelectedIndex = 0;
+        zoom.SelectionChanged += (_, _) => ResizePage();
+        AutomationProperties.SetName(zoom, "預覽縮放");
+        AutomationProperties.SetHelpText(zoom, "按住 Ctrl 滾動滑鼠滾輪也可縮放紙張。");
+        ToolTip.SetTip(zoom, "按住 Ctrl 滾動滑鼠滾輪可縮放");
+        AddHandler(PointerWheelChangedEvent, ZoomWithWheel, RoutingStrategies.Tunnel);
+        details.IsCheckedChanged += (_, _) => ArrangeDetails();
+        close.Click += (_, _) => Close();
+        print.Click += async (_, _) => await Print();
+        AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
+
+        var heading = new TextBlock { Text = Title, FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
+        AutomationProperties.SetHeadingLevel(heading, 1);
+        var bankName = new TextBlock
+        {
+            Text = bank, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 170, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0)
+        };
+        ToolTip.SetTip(bankName, bank);
+        var titleRow = new DockPanel();
+        DockPanel.SetDock(bankName, Dock.Right);
+        titleRow.Children.Add(bankName);
+        titleRow.Children.Add(heading);
+
+        var shell = new DockPanel();
+        DockTop(shell, new Border { Child = titleRow, Classes = { "masthead" } });
+        DockTop(shell, CreateToolbar());
+        var footer = new DockPanel();
+        DockPanel.SetDock(scale, Dock.Right);
+        footer.Children.Add(scale);
+        footer.Children.Add(feedback);
+        var statusBar = new Border
+        {
+            Classes = { "paper", "rule" }, BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(24, 9), Child = footer
+        };
+        DockPanel.SetDock(statusBar, Dock.Bottom);
+        shell.Children.Add(statusBar);
+        shell.Children.Add(body);
+        Content = shell;
+        SizeChanged += (_, change) =>
+        {
+            var twoRows = change.NewSize.Width < 560;
+            if (twoToolbarRows != twoRows)
+            {
+                twoToolbarRows = twoRows;
+                ArrangeToolbar();
+            }
+            var narrow = change.NewSize.Width < 780;
+            if (compact == narrow) return;
+            compact = narrow;
+            details.IsChecked = !compact;
+            ArrangeDetails();
+        };
+        Opened += (_, _) =>
+        {
+            if (Screens.ScreenFromWindow(this) is { } screen)
+            {
+                Width = Math.Clamp(screen.WorkingArea.Width / screen.Scaling - 24, MinWidth, Width);
+                Height = Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 52, MinHeight, Height);
+            }
+            zoom.Focus();
+            ResizePage();
+        };
+        Closing += (_, args) => args.Cancel = printing;
+        KeyDown += (_, e) =>
+        {
+            if (!printing && !zoom.IsDropDownOpen && e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Close();
+            }
+        };
+    }
+
+    private static void DockTop(DockPanel panel, Control child)
+    {
+        DockPanel.SetDock(child, Dock.Top);
+        panel.Children.Add(child);
+    }
+
+    private Control CreateToolbar()
+    {
+        foreach (var control in new TemplatedControl[] { zoom, details, print, close })
+        {
+            control.Height = 44;
+            control.Padding = new Thickness(12, 7);
+            control.HorizontalAlignment = HorizontalAlignment.Stretch;
+            toolbar.Children.Add(control);
+        }
+        ArrangeToolbar();
+        return new Border
+        {
+            Classes = { "paper", "rule" }, BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(24, 10), Child = toolbar
+        };
+    }
+
+    private void ArrangeToolbar()
+    {
+        toolbar.ColumnDefinitions = new ColumnDefinitions(twoToolbarRows ? "*,*" : "Auto,Auto,Auto,Auto");
+        toolbar.RowDefinitions = new RowDefinitions(twoToolbarRows ? "Auto,Auto" : "Auto");
+        var columns = toolbar.ColumnDefinitions.Count;
+        for (var index = 0; index < toolbar.Children.Count; index++)
+        {
+            Grid.SetColumn(toolbar.Children[index], index % columns);
+            Grid.SetRow(toolbar.Children[index], index / columns);
+        }
+    }
+
+    private void ZoomWithWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if ((e.KeyModifiers & KeyModifiers.Control) == 0 || e.Delta.Y == 0) return;
+        var next = e.Delta.Y > 0
+            ? Array.FindIndex(ZoomFactors, factor => factor > zoomFactor + .001)
+            : Array.FindLastIndex(ZoomFactors, factor => factor > 0 && factor < zoomFactor - .001);
+        if (next > 0) zoom.SelectedIndex = next;
+        e.Handled = true;
+    }
+
+    private Control CreateDetails()
+    {
+        var fields = new StackPanel { Margin = new Thickness(18, 20), Spacing = 14 };
+        var title = new TextBlock { Text = "套印內容", FontSize = 18, FontWeight = FontWeight.SemiBold };
+        AutomationProperties.SetHeadingLevel(title, 2);
+        fields.Children.Add(title);
+        foreach (var field in page.Fields)
+        {
+            var value = new SelectableTextBlock
+            {
+                Text = field.Value.Length == 0 ? "未填寫" : field.Value,
+                TextWrapping = TextWrapping.Wrap
+            };
+            var row = new StackPanel { Spacing = 4 };
+            row.Children.Add(new TextBlock { Text = field.Label, Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap });
+            row.Children.Add(value);
+            fields.Children.Add(row);
+        }
+        return new ScrollViewer { Content = fields, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    }
+
+    private void ArrangeDetails()
+    {
+        var visible = details.IsChecked == true;
+        body.ColumnDefinitions[1].Width = new GridLength(visible && !compact ? 280 : 0);
+        if (visible && compact) Grid.SetColumnSpan(detailPane, 2);
+        else Grid.SetColumnSpan(detailPane, 1);
+        Grid.SetColumn(detailPane, compact ? 0 : 1);
+        detailPane.IsVisible = visible;
+        viewport.IsVisible = !compact || !visible;
+        ResizePage();
+    }
+
+    private void ResizePage()
+    {
+        const double pointsToDips = 96d / 72;
+        var index = Math.Max(0, zoom.SelectedIndex);
+        var width = page.Width * pointsToDips;
+        var height = page.Height * pointsToDips;
+        if (index == 0 && (viewport.Bounds.Width <= 0 || viewport.Bounds.Height <= 0)) return;
+        zoomFactor = index == 0
+            ? Math.Clamp(Math.Min((viewport.Bounds.Width - 49) / width, (viewport.Bounds.Height - 49) / height), .1, 1)
+            : ZoomFactors[index];
+        sheet.Width = width * zoomFactor;
+        sheet.Height = height * zoomFactor;
+        scale.Text = $"第 1 頁，共 1 頁　·　縮放 {zoomFactor:P0}";
+    }
+
+    private async Task Print()
+    {
+        if (printing) return;
+        printing = true;
+        print.IsEnabled = close.IsEnabled = false;
+        feedback.Text = "正在開啟列印對話框…";
+        feedback.Classes.Set("error", false);
+        try
+        {
+            var printed = await printPage(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
+            feedback.Text = printed ? "已送到列印佇列。" : "已取消列印。";
+        }
+        catch (Exception error)
+        {
+            feedback.Classes.Set("error", true);
+            feedback.Text = error.Message;
+        }
+        finally
+        {
+            printing = false;
+            print.IsEnabled = close.IsEnabled = true;
+            print.Focus();
+        }
+    }
+}

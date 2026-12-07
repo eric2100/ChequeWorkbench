@@ -15,10 +15,18 @@ type
     OriginalFormat, RecordOnly: Boolean;
   end;
   TReportInputs = array of TReportInput;
+  TPreviewField = record
+    LabelText, Value: string;
+  end;
+  TPreviewFields = array of TPreviewField;
 
 function ReadReportInputs(const Template: string): TReportInputs;
 procedure CopyChequeTemplate(const Source, Destination: string);
 procedure PreviewCheque(const Template: string; const Entry: TCheque);
+procedure PreparePrintPreview(const Template, ImageFile: string; const Entry: TCheque;
+  out Width, Height: Integer; out PreviewFields: TPreviewFields);
+function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
+  const PdfFile: string = ''): Boolean;
 procedure DesignCheque(const Template: string);
 procedure VerifyReport(const Template, PreparedFile: string; const Entry: TCheque);
 
@@ -26,7 +34,7 @@ implementation
 
 uses Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils,
   Controls, Forms, StdCtrls, ExtCtrls,
-  LR_Class, LR_Desgn, LR_View;
+  PrintersDlgs, LR_Class, LR_Desgn, LR_View;
 
 type
   TChequeField = (StubDateField, StubPayeeField, StubAmountField, StubMemoField,
@@ -409,6 +417,113 @@ begin
   finally
     Report.Free;
   end;
+end;
+
+procedure PreparePrintPreview(const Template, ImageFile: string; const Entry: TCheque;
+  out Width, Height: Integer; out PreviewFields: TPreviewFields);
+var Report: TfrReport; Fields: TReportInputs; Field: TReportInput;
+    Bitmap: TBitmap; Image: TPortableNetworkGraphic; Index: Integer;
+    Page: PfrPageInfo; Info: TfrPrnInfo; Area: TRect;
+begin
+  Report := TfrReport.Create(nil);
+  Bitmap := TBitmap.Create;
+  Image := TPortableNetworkGraphic.Create;
+  try
+    Fields := PrepareCheque(Report,Template,Entry);
+    Page := Report.EMFPages[0];
+    Info := Page^.PrnInfo;
+    if (Info.PPgw > 0) and (Info.PPgh > 0) and (Info.ResX > 0) and (Info.ResY > 0) then
+    begin
+      Width := Round(Info.PPgw * 72 / Info.ResX);
+      Height := Round(Info.PPgh * 72 / Info.ResY);
+    end
+    else
+    begin
+      // The LazReport virtual printer stores paper sizes in tenths of a millimetre.
+      Width := Round(Page^.pgWidth * 72 / 254);
+      Height := Round(Page^.pgHeight * 72 / 254);
+    end;
+    if (Width < 1) or (Height < 1) or (Width > 2000) or (Height > 2000) then
+      raise Exception.Create('紙張尺寸超出預覽可顯示的範圍。');
+    Bitmap.SetSize(Width*3,Height*3);
+    Bitmap.Canvas.Brush.Color := clWhite;
+    Bitmap.Canvas.FillRect(0,0,Bitmap.Width,Bitmap.Height);
+    Area := Rect(0,0,Bitmap.Width,Bitmap.Height);
+    if not Page^.pgMargins and (Info.PPgw > 0) and (Info.PPgh > 0) then
+    begin
+      // Match the default printer's printable-area origin on the full sheet.
+      Area := Rect(Round(Bitmap.Width * Info.POfx / Info.PPgw),
+        Round(Bitmap.Height * Info.POfy / Info.PPgh),
+        Round(Bitmap.Width * (Info.POfx + Info.PPw) / Info.PPgw),
+        Round(Bitmap.Height * (Info.POfy + Info.PPh) / Info.PPgh));
+    end;
+    Page^.Visible := True;
+    Report.EMFPages.Draw(0,Bitmap.Canvas,Area);
+    Image.Assign(Bitmap);
+    Image.SaveToFile(ImageFile);
+    PreviewFields := nil;
+    for Field in Fields do
+      if not Field.RecordOnly then
+      begin
+        Index := Length(PreviewFields);
+        SetLength(PreviewFields,Index+1);
+        PreviewFields[Index].LabelText := Field.LabelText;
+        PreviewFields[Index].Value := InputText(Field,Entry,Field.OriginalFormat,Field.OriginalFormat);
+      end;
+  finally
+    Image.Free;
+    Bitmap.Free;
+    Report.Free;
+  end;
+end;
+
+function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
+  const PdfFile: string): Boolean;
+var Report: TfrReport; Dialog: TPrintDialog; Copies, PdfPrinter: Integer;
+    PreviousHandle: PtrUInt;
+begin
+  Result := False;
+  if Printer.Printers.Count = 0 then
+    raise Exception.Create('這台電腦還沒有可用的印表機。');
+  Copies := 1;
+  if PdfFile = '' then
+  begin
+    Dialog := TPrintDialog.Create(nil);
+    try
+      Dialog.MinPage := 1;
+      Dialog.MaxPage := 1;
+      Dialog.FromPage := 1;
+      Dialog.ToPage := 1;
+      Dialog.Copies := 1;
+      // The bridge has no visible main form. Keep the dialog above the Avalonia preview.
+      PreviousHandle := Application.Handle;
+      if OwnerWindow <> 0 then Application.Handle := OwnerWindow;
+      try
+        if not Dialog.Execute then Exit;
+      finally
+        Application.Handle := PreviousHandle;
+      end;
+      Copies := Dialog.Copies;
+    finally Dialog.Free; end;
+  end
+  else
+  begin
+    PdfPrinter := Printer.Printers.IndexOf('Microsoft Print to PDF');
+    if PdfPrinter < 0 then raise Exception.Create('找不到 Microsoft Print to PDF。');
+    Printer.PrinterIndex := PdfPrinter;
+  end;
+  Report := TfrReport.Create(nil);
+  try
+    // Prepare against the selected printer so its driver supplies the page metrics.
+    PrepareCheque(Report,Template,Entry);
+    if PdfFile <> '' then Printer.FileName := PdfFile;
+    try
+      Report.PrintPreparedReport('1',Copies);
+      Result := True;
+    finally
+      if PdfFile <> '' then Printer.FileName := '';
+    end;
+  finally Report.Free; end;
 end;
 
 procedure DesignCheque(const Template: string);

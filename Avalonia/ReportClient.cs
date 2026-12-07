@@ -9,6 +9,8 @@ namespace ChequeWorkbench.Avalonia;
 
 internal enum FieldKind { ChequeDate, Payee, Amount, Words, StubDate, StubPayee, Memo, Text, Date }
 internal sealed record ReportField(string Key, string Label, FieldKind Kind);
+internal sealed record PreviewField(string Label, string Value);
+internal sealed record PreviewPage(int Width, int Height, PreviewField[] Fields);
 
 internal static class ReportClient
 {
@@ -25,7 +27,7 @@ internal static class ReportClient
     }
 
     public static async Task<JsonElement> Run(string operation, string layout, Cheque? cheque = null,
-        string destination = "")
+        string destination = "", long ownerWindow = 0)
     {
         cheque ??= new();
         var folder = Directory.CreateTempSubdirectory("ChequeReport-");
@@ -41,7 +43,7 @@ internal static class ReportClient
             var response = Path.Combine(folder.FullName, "response.json");
             await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new
             {
-                operation, layout, destination, cheque.StubDate, cheque.ChequeDate,
+                operation, layout, destination, ownerWindow, cheque.StubDate, cheque.ChequeDate,
                 cheque.StubPayee, cheque.Payee, cheque.Memo, cheque.Amount, cheque.AmountWords, cheque.Extra
             }, Json));
             var start = new ProcessStartInfo(bridge);
@@ -58,5 +60,17 @@ internal static class ReportClient
             return result.RootElement.Clone();
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    public static async Task<PreviewPage> PreparePreview(string layout, Cheque entry, string imageFile)
+    {
+        var reply = await Run("prepare-preview", layout, entry, imageFile);
+        return reply.Deserialize<PreviewPage>(Json) ?? throw new InvalidOperationException("無法讀取預覽。");
+    }
+
+    public static async Task<bool> Print(string layout, Cheque entry, IntPtr ownerWindow)
+    {
+        var reply = await Run("print", layout, entry, ownerWindow: ownerWindow.ToInt64());
+        return reply.GetProperty("printed").GetBoolean();
     }
 }

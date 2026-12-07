@@ -6,7 +6,7 @@
 
 [下載 Windows x64 最新版](https://github.com/eric2100/ChequeWorkbench/releases/latest)
 
-從 v1.2.0 起可使用 [C# Avalonia 版](Avalonia/README.md)，舊紀錄和 LazReport 版型都可以繼續用。下面是 Lazarus 版的操作與建置方式。
+[C# Avalonia 版](Avalonia/README.md)可繼續使用舊紀錄和 LazReport 版型。從 v1.3.2 起，資料預設放在執行檔旁的 `data` 資料夾。下面是 Lazarus 版的操作與建置方式。
 
 ![支票套印主畫面，畫面中的紀錄為範例資料](docs/main-window.png)
 

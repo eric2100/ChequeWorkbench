@@ -139,10 +139,7 @@ internal sealed partial class WorkbenchWindow
         add.Margin = save.Margin = new Thickness(0, 0, 8, 0);
         actions.Children.Add(add);
         actions.Children.Add(save);
-        var preview = Command("預覽與列印", "⎙", async () =>
-        {
-            await ReportClient.Run("preview", layout, BuildEntry());
-        });
+        var preview = Command("預覽與列印", "⎙", ShowPrintPreview);
         preview.Classes.Add("primary");
         actions.Children.Add(preview);
         var editorFooter = new Border

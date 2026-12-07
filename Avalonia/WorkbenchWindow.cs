@@ -11,6 +11,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 
 namespace ChequeWorkbench.Avalonia;
@@ -19,6 +20,7 @@ internal sealed partial class WorkbenchWindow : Window
 {
     private const string Repository = "https://github.com/eric2100/ChequeWorkbench";
     private readonly string folder;
+    private readonly string? previousFolder;
     private string Library => Path.Combine(folder, "templates");
     private string Coop => Path.Combine(folder, "cheque.lrf");
     private ChequeStore store = null!;
@@ -32,17 +34,23 @@ internal sealed partial class WorkbenchWindow : Window
     private readonly TextBox search = new();
     private readonly ListBox history = new();
     private readonly DockPanel shell = new();
+    private const string AmountHelp = "請輸入半形整數，金額上限為 9,999,999,999 元。";
     private TextBox? amount;
+    private TextBlock? amountError;
+    private TextBox? stubPayee;
+    private string? suggestedStubPayee;
     private TextBox? words;
     private CheckBox? whole;
     private bool loading;
     private bool dirty;
     private bool busy;
     private bool closing;
+    private Control? focusAfterAction;
 
-    public WorkbenchWindow(string folder)
+    public WorkbenchWindow(string folder, string? previousFolder = null)
     {
         this.folder = folder;
+        this.previousFolder = previousFolder;
         Title = $"支票套印 · v{AppUpdate.Version}";
         Width = 1200;
         Height = 810;
@@ -99,7 +107,13 @@ internal sealed partial class WorkbenchWindow : Window
         {
             SetBusy(false);
             busy = false;
-            if (lastFocus is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
+            if (focusAfterAction is { } target)
+            {
+                focusAfterAction = null;
+                target.Focus();
+                target.BringIntoView();
+            }
+            else if (lastFocus is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
                 && FocusManager?.GetFocusedElement() is not Control { IsEffectivelyEnabled: true })
                 lastFocus.Focus();
         }
@@ -107,6 +121,12 @@ internal sealed partial class WorkbenchWindow : Window
 
     private async Task Initialize()
     {
+        try { PortableData.Prepare(folder, previousFolder); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Status("無法在執行檔旁建立 data。請把程式移到你可以寫入的資料夾。", true, error.Message);
+            return;
+        }
         Directory.CreateDirectory(Library);
         store = new ChequeStore(Path.Combine(folder, "cheques.sqlite3"));
         var archivedDefault = false;
@@ -209,6 +229,9 @@ internal sealed partial class WorkbenchWindow : Window
             fields.Children.Clear();
             inputs.Clear();
             amount = null;
+            amountError = null;
+            stubPayee = null;
+            suggestedStubPayee = entry.Id == 0 && entry.StubPayee.Length == 0 ? entry.Payee : null;
             words = null;
             var hasConversion = definitions.Any(d => d.Kind == FieldKind.Amount)
                 && definitions.Any(d => d.Kind == FieldKind.Words);
@@ -230,7 +253,8 @@ internal sealed partial class WorkbenchWindow : Window
                 Grid? pair = null;
                 foreach (var definition in group)
                 {
-                    var value = Value(entry, definition);
+                    var value = definition.Kind == FieldKind.StubPayee && suggestedStubPayee is { } suggestion
+                        ? suggestion : Value(entry, definition);
                     Control control;
                     if (definition.Kind is FieldKind.Date or FieldKind.ChequeDate or FieldKind.StubDate)
                     {
@@ -254,17 +278,29 @@ internal sealed partial class WorkbenchWindow : Window
                         edit.PropertyChanged += (_, change) =>
                         {
                             if (loading || change.Property != TextBox.TextProperty) return;
-                            if (definition.Kind == FieldKind.Amount && ReferenceEquals(amount, edit)
-                                && !string.Equals(change.GetOldValue<string?>() ?? "", edit.Text ?? "", StringComparison.Ordinal))
+                            var text = edit.Text ?? "";
+                            if (string.Equals(change.GetOldValue<string?>() ?? "", text, StringComparison.Ordinal)) return;
+                            if (ReferenceEquals(amount, edit))
+                            {
+                                SetAmountError(null);
                                 ConvertAmount();
-                            else
-                                TrackChanges();
+                                return;
+                            }
+                            if (definition.Kind == FieldKind.Payee && stubPayee is not null && suggestedStubPayee is not null)
+                            {
+                                suggestedStubPayee = text;
+                                stubPayee.Text = text;
+                            }
+                            if (ReferenceEquals(stubPayee, edit) && text != suggestedStubPayee)
+                                suggestedStubPayee = null;
+                            TrackChanges();
                         };
                         if (definition.Kind == FieldKind.Amount)
                         {
                             edit.TextAlignment = TextAlignment.Right;
                             amount = edit;
                         }
+                        if (definition.Kind == FieldKind.StubPayee) stubPayee = edit;
                         if (definition.Kind == FieldKind.Words) words = edit;
                         control = edit;
                     }
@@ -276,15 +312,16 @@ internal sealed partial class WorkbenchWindow : Window
                     if (definition.Kind is FieldKind.Date or FieldKind.ChequeDate or FieldKind.StubDate)
                         AutomationProperties.SetHelpText(control, "請輸入西元日期，格式為年、月、日，例如 2026-12-07。");
                     if (definition.Kind == FieldKind.Amount)
-                        AutomationProperties.SetHelpText(control, "請輸入半形整數，金額上限為 9,999,999,999 元。");
+                        AutomationProperties.SetHelpText(control, AmountHelp);
                     field.Children.Add(label);
                     if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
                         var convert = new DockPanel();
                         var convertButton = Command("重算中文金額", "↻", () =>
                         {
+                            ReadEnteredAmount();
                             ConvertAmount();
-                            Status(string.IsNullOrEmpty(words?.Text) ? "請先輸入 1 元以上的整數。" : "已更新中文金額。", string.IsNullOrEmpty(words?.Text));
+                            Status("已更新中文金額。");
                             return Task.CompletedTask;
                         });
                         convertButton.Margin = new Thickness(8, 0, 0, 0);
@@ -301,6 +338,12 @@ internal sealed partial class WorkbenchWindow : Window
                         field.Children.Add(convert);
                     }
                     else field.Children.Add(control);
+                    if (definition.Kind == FieldKind.Amount)
+                    {
+                        amountError = new TextBlock { Classes = { "error" }, IsVisible = false, TextWrapping = TextWrapping.Wrap };
+                        AutomationProperties.SetLiveSetting(amountError, AutomationLiveSetting.Assertive);
+                        field.Children.Add(amountError);
+                    }
                     if (definition.Kind is FieldKind.ChequeDate or FieldKind.StubDate
                         && group.Any(d => d.Kind == (definition.Kind == FieldKind.ChequeDate ? FieldKind.Payee : FieldKind.StubPayee)))
                     {
@@ -350,18 +393,35 @@ internal sealed partial class WorkbenchWindow : Window
         SetDirty((whole is not null && (whole.IsChecked == true) != current.Whole)
             || inputs.Values.Any(field => ReadControl(field.Control) != field.Original));
 
+    private void SetAmountError(string? message)
+    {
+        if (amount is null || amountError is null) return;
+        if (message is null && amountError.IsVisible && status.Text == amountError.Text)
+            Status("");
+        amountError.Text = message;
+        amountError.IsVisible = message is not null;
+        amount.Classes.Set("invalid-amount", message is not null);
+        AutomationProperties.SetHelpText(amount, message ?? AmountHelp);
+    }
+
+    private long ReadEnteredAmount()
+    {
+        var text = amount!.Text ?? "";
+        if (ChequeFormat.ReadAmount(text, out var number)) return number;
+
+        var message = string.IsNullOrWhiteSpace(text)
+            ? "請輸入金額。" : "金額須為 1 至 9,999,999,999 的整數，請輸入半形數字。";
+        editorTab.IsChecked = true;
+        SetAmountError(message);
+        focusAfterAction = amount;
+        throw new InvalidOperationException(message);
+    }
+
     private Cheque BuildEntry()
     {
         var entry = current with { Extra = new Dictionary<string, string>(current.Extra) };
         if (amount is not null)
-        {
-            if (!ChequeFormat.ReadAmount(amount.Text ?? "", out var number))
-            {
-                amount.Focus();
-                throw new InvalidOperationException("金額須為 1 至 9,999,999,999 的整數，請輸入半形數字。");
-            }
-            entry = entry with { Amount = number };
-        }
+            entry = entry with { Amount = ReadEnteredAmount() };
         if (whole is not null)
             entry = entry with { Whole = whole.IsChecked == true };
         foreach (var (field, input) in inputs)
@@ -404,6 +464,29 @@ internal sealed partial class WorkbenchWindow : Window
         ShowEntry(new Cheque { TemplateId = current.TemplateId }, layout, inputs.Keys.ToArray());
         global::Avalonia.Threading.Dispatcher.UIThread.Post(FocusEditor);
         Status("新增支票。");
+    }
+
+    private async Task ShowPrintPreview()
+    {
+        var entry = BuildEntry();
+        var temporary = Directory.CreateTempSubdirectory("ChequePreview-");
+        try
+        {
+            Status("正在準備列印預覽…");
+            var previewLayout = "";
+            if (layout.Length != 0)
+            {
+                previewLayout = Path.Combine(temporary.FullName, "preview.lrf");
+                File.Copy(layout, previewLayout);
+            }
+            var image = Path.Combine(temporary.FullName, "preview.png");
+            var page = await ReportClient.PreparePreview(previewLayout, entry, image);
+            using var bitmap = new Bitmap(image);
+            await new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap,
+                owner => ReportClient.Print(previewLayout, entry, owner)).ShowDialog(this);
+            Status("");
+        }
+        finally { temporary.Delete(recursive: true); }
     }
 
     private Task Save()

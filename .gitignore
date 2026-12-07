@@ -1,6 +1,7 @@
 lib/
 .build/
 bin/
+data/
 *.lps
 *.res
 *.bak

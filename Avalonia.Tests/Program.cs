@@ -9,7 +9,9 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -30,6 +32,7 @@ try
         try
         {
             await VerifyForm(folder.FullName);
+            await VerifyPreview(folder.FullName);
             completed = true;
         }
         catch (Exception ex) { failure = ex; }
@@ -39,12 +42,90 @@ try
     if (failure is not null) throw new InvalidOperationException("Form regression test failed.", failure);
     if (!completed) throw new TimeoutException("Form regression test timed out.");
     VerifyDownloadProgress().GetAwaiter().GetResult();
-    Console.WriteLine("PASS: cheque form, keyboard navigation and download progress");
+    VerifyPortableData(folder.FullName);
+    Console.WriteLine("PASS: cheque form, preview, portable data, keyboard navigation and download progress");
 }
 finally
 {
     Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     folder.Delete(recursive: true);
+}
+
+static async Task VerifyPreview(string folder)
+{
+    var png = Path.Combine(folder, "test-preview.png");
+    var page = await ReportClient.PreparePreview("", new Cheque
+    {
+        ChequeDate = "2026-12-07",
+        StubDate = "2026-12-07",
+        Payee = "預覽測試",
+        Amount = 1200,
+        AmountWords = "壹仟貳佰元整",
+        Memo = "只存紀錄"
+    }, png);
+    if (page.Width is < 594 or > 596 || page.Height is < 841 or > 843
+        || !page.Fields.Any(field => field.Value == "1,200.-")
+        || page.Fields.Any(field => field.Value == "只存紀錄")
+        || new FileInfo(png).Length == 0)
+        throw new InvalidOperationException("Unexpected A4 preview data.");
+
+    using var bitmap = new Bitmap(png);
+    var calls = 0;
+    var window = new PrintPreviewWindow("合作金庫", page, bitmap, _ =>
+    {
+        calls++;
+        return Task.FromResult(false);
+    });
+    window.Show();
+    await Task.Delay(50);
+    var zoom = Named<ComboBox>(window, "預覽縮放");
+    zoom.SelectedItem = "150%";
+    window.MouseWheel(new Point(300, 300), new Vector(0, 1), RawInputModifiers.Control);
+    Require(window, Controls<TextBlock>(window).Any(text => text.Text?.Contains("200%") == true));
+    window.MouseWheel(new Point(300, 300), new Vector(0, -1), RawInputModifiers.None);
+    Require(window, zoom.SelectedItem is "200%");
+    window.MouseWheel(new Point(300, 300), new Vector(0, -1), RawInputModifiers.Control);
+    Require(window, zoom.SelectedItem is "150%");
+    var print = Controls<Button>(window).Single(button => button.Content is "選擇印表機並列印");
+    var close = Controls<Button>(window).Single(button => button.Content is "關閉預覽");
+    var details = Controls<global::Avalonia.Controls.Primitives.ToggleButton>(window).Single(button => button.Content is "套印內容");
+    Require(window, zoom.Bounds.Y == details.Bounds.Y && zoom.Bounds.Y == print.Bounds.Y
+        && print.Bounds.Y == close.Bounds.Y && zoom.Bounds.Height == close.Bounds.Height);
+    window.Width = 460;
+    await Task.Delay(60);
+    Require(window, zoom.Bounds.Y == details.Bounds.Y && print.Bounds.Y == close.Bounds.Y
+        && print.Bounds.Y > zoom.Bounds.Y && print.Bounds.X == zoom.Bounds.X
+        && details.Bounds.X == close.Bounds.X);
+    print.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Require(window, calls == 1 && HasText(window, "已取消列印。"));
+    Press(window, Key.Escape);
+    Require(window, !window.IsVisible);
+}
+
+static void VerifyPortableData(string folder)
+{
+    var legacy = Directory.CreateDirectory(Path.Combine(folder, "legacy")).FullName;
+    var data = Path.Combine(folder, "data");
+    var oldStore = new ChequeStore(Path.Combine(legacy, "cheques.sqlite3"));
+    oldStore.Save(new Cheque { Payee = "遷移測試" });
+    var oldTemplates = Directory.CreateDirectory(Path.Combine(legacy, "templates")).FullName;
+    var template = Path.Combine(AppContext.BaseDirectory, "template-example.lrf");
+    File.Copy(template, Path.Combine(legacy, "cheque.lrf"));
+    File.Copy(template, Path.Combine(oldTemplates, "自訂銀行.lrf"));
+
+    PortableData.Prepare(data, legacy);
+    var newStore = new ChequeStore(Path.Combine(data, "cheques.sqlite3"));
+    if (newStore.Search("").Single().Payee != "遷移測試"
+        || !File.ReadAllBytes(Path.Combine(data, "cheque.lrf")).SequenceEqual(File.ReadAllBytes(template))
+        || !File.Exists(Path.Combine(data, "templates", "自訂銀行.lrf")))
+        throw new InvalidOperationException("The portable data import was incomplete.");
+
+    newStore.Save(new Cheque { Payee = "新版紀錄" });
+    oldStore.Save(new Cheque { Payee = "舊版新增" });
+    PortableData.Prepare(data, legacy);
+    if (newStore.Search("新版紀錄").Count != 1 || newStore.Search("舊版新增").Count != 0
+        || oldStore.Search("遷移測試").Count != 1)
+        throw new InvalidOperationException("An existing database was overwritten during import.");
 }
 
 static async Task VerifyForm(string folder)
@@ -57,8 +138,21 @@ static async Task VerifyForm(string folder)
     Click(window, "新增支票");
     Require(window, HasText(window, "新增支票。"));
 
+    var payee = Named<TextBox>(window, "支票抬頭");
+    var stub = Named<TextBox>(window, "存根抬頭");
+    payee.Text = "測試抬頭";
+    Require(window, stub.Text == payee.Text);
+    stub.Text = "不同存根";
+    payee.Text = "支票新抬頭";
+    Require(window, stub.Text == "不同存根");
+
+    Click(window, "預覽與列印");
+    Require(window, HasText(window, "請輸入金額。") && Amount(window).IsFocused
+        && Amount(window).Classes.Contains("invalid-amount")
+        && AutomationProperties.GetHelpText(Amount(window)) == "請輸入金額。");
     Amount(window).Text = "10001";
-    Require(window, HasText(window, "尚未儲存"));
+    Require(window, HasText(window, "尚未儲存") && !HasText(window, "請輸入金額。")
+        && !Amount(window).Classes.Contains("invalid-amount"));
     Whole(window).IsChecked = true;
     Require(window, Words(window).Text == "壹萬零壹元整");
     Click(window, "儲存紀錄");
@@ -78,6 +172,8 @@ static async Task VerifyForm(string folder)
     await Ready(window);
     Require(window, HasText(window, "已載入紀錄 #1") && Amount(window).Text == "10002"
         && Words(window).Text == "壹萬零貳元整" && Whole(window).IsChecked == true);
+    Require(window, Named<TextBox>(window, "支票抬頭").Text == "支票新抬頭"
+        && Named<TextBox>(window, "存根抬頭").Text == "不同存根");
 
     var bank = Named<ComboBox>(window, "銀行版型");
     bank.SelectedItem = "範例銀行";
@@ -89,7 +185,8 @@ static async Task VerifyForm(string folder)
 
     Amount(window).Text = "0";
     Click(window, "儲存紀錄");
-    Require(window, HasText(window, "金額須為 1 至 9,999,999,999 的整數，請輸入半形數字。") && history.ItemCount == 1);
+    Require(window, HasText(window, "金額須為 1 至 9,999,999,999 的整數，請輸入半形數字。")
+        && Amount(window).IsFocused && Amount(window).Classes.Contains("invalid-amount") && history.ItemCount == 1);
     Amount(window).Text = "";
 
     window.Width = 440;
