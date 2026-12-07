@@ -1,0 +1,11 @@
+lib/
+.build/
+bin/
+*.lps
+*.res
+*.bak
+*.sqlite3
+*.sqlite3-*
+*.lrf
+*.frp
+*.update

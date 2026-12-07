@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <ProjectOptions>
+    <Version Value="12"/>
+    <General>
+      <Flags>
+        <MainUnitHasCreateFormStatements Value="True"/>
+        <MainUnitHasTitleStatement Value="False"/>
+        <MainUnitHasScaledStatement Value="True"/>
+      </Flags>
+      <SessionStorage Value="InProjectDir"/>
+      <Title Value="ChequeWorkbench"/>
+      <ResourceType Value="res"/>
+      <UseXPManifest Value="True"/>
+      <XPManifest>
+        <DpiAware Value="True"/>
+      </XPManifest>
+    </General>
+    <BuildModes Count="1">
+      <Item1 Name="Default" Default="True"/>
+    </BuildModes>
+    <RequiredPackages Count="3">
+      <Item1><PackageName Value="LazReport"/></Item1>
+      <Item2><PackageName Value="LCL"/></Item2>
+      <Item3><PackageName Value="DateTimeCtrls"/></Item3>
+    </RequiredPackages>
+    <Units Count="8">
+      <Unit0><Filename Value="ChequeWorkbench.lpr"/><IsPartOfProject Value="True"/></Unit0>
+      <Unit1><Filename Value="Workbench.pas"/><IsPartOfProject Value="True"/></Unit1>
+      <Unit2><Filename Value="ChequeData.pas"/><IsPartOfProject Value="True"/></Unit2>
+      <Unit3><Filename Value="ChequeReport.pas"/><IsPartOfProject Value="True"/></Unit3>
+      <Unit4><Filename Value="ReportLanguage.pas"/><IsPartOfProject Value="True"/></Unit4>
+      <Unit5><Filename Value="ReportPropertyNames.pas"/><IsPartOfProject Value="True"/></Unit5>
+      <Unit6><Filename Value="AppInfo.pas"/><IsPartOfProject Value="True"/></Unit6>
+      <Unit7><Filename Value="AppUpdate.pas"/><IsPartOfProject Value="True"/></Unit7>
+    </Units>
+  </ProjectOptions>
+  <CompilerOptions>
+    <Version Value="11"/>
+    <Target><Filename Value="bin/ChequeWorkbench-zh-TW"/></Target>
+    <SearchPaths>
+      <OtherUnitFiles Value=".build/inspector"/>
+      <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+    </SearchPaths>
+    <Linking>
+      <Debugging><GenerateDebugInfo Value="False"/></Debugging>
+      <Options><Win32><GraphicApplication Value="True"/></Win32></Options>
+    </Linking>
+    <Other><CustomOptions Value="-Xs"/></Other>
+  </CompilerOptions>
+</CONFIG>
