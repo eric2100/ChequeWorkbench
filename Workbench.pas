@@ -133,7 +133,7 @@ var
   end;
 begin
   inherited CreateNew(TheOwner,1);
-  Caption := '支票套印';
+  Caption := Format('支票套印 · v%s',[AppVersion]);
   Position := poScreenCenter;
   Color := Surface;
   Font.Name := 'Microsoft JhengHei UI';
