@@ -148,11 +148,11 @@ static async Task VerifyForm(string folder)
 
     Click(window, "預覽與列印");
     Require(window, HasText(window, "請輸入金額。") && Amount(window).IsFocused
-        && Amount(window).Classes.Contains("invalid-amount")
+        && AmountErrorFrameVisible(window)
         && AutomationProperties.GetHelpText(Amount(window)) == "請輸入金額。");
     Amount(window).Text = "10001";
     Require(window, HasText(window, "尚未儲存") && !HasText(window, "請輸入金額。")
-        && !Amount(window).Classes.Contains("invalid-amount"));
+        && !AmountErrorFrameVisible(window));
     Whole(window).IsChecked = true;
     Require(window, Words(window).Text == "壹萬零壹元整");
     Click(window, "儲存紀錄");
@@ -186,7 +186,7 @@ static async Task VerifyForm(string folder)
     Amount(window).Text = "0";
     Click(window, "儲存紀錄");
     Require(window, HasText(window, "金額須為 1 至 9,999,999,999 的整數，請輸入半形數字。")
-        && Amount(window).IsFocused && Amount(window).Classes.Contains("invalid-amount") && history.ItemCount == 1);
+        && Amount(window).IsFocused && AmountErrorFrameVisible(window) && history.ItemCount == 1);
     Amount(window).Text = "";
 
     window.Width = 440;
@@ -256,6 +256,9 @@ static T Named<T>(Window window, string name) where T : Control =>
     Controls<T>(window).Single(t => AutomationProperties.GetName(t) == name);
 
 static TextBox Amount(Window window) => Named<TextBox>(window, "金額（新臺幣元）");
+static bool AmountErrorFrameVisible(Window window) =>
+    Controls<Border>(window).Single(border => border.Classes.Contains("amount-error-frame")) is
+        { IsEffectivelyVisible: true, BorderBrush: not null, BorderThickness.Left: 2 };
 static TextBox Words(Window window) => Named<TextBox>(window, "中文金額");
 static CheckBox Whole(Window window) => Controls<CheckBox>(window).Single();
 static bool HasText(Window window, string text) => Controls<TextBlock>(window).Any(t => t.IsEffectivelyVisible && t.Text == text);

@@ -117,9 +117,10 @@
       <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchFocus}" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
-    <Style Selector="Window.workbench TextBox.invalid-amount, Window.workbench TextBox.invalid-amount:focus-within">
+    <Style Selector="Border.amount-error-frame">
       <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchError}" />
       <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style Selector="Button.primary">
       <Setter Property="Background" Value="#005440" />

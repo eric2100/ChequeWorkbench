@@ -37,6 +37,7 @@ internal sealed partial class WorkbenchWindow : Window
     private const string AmountHelp = "請輸入半形整數，金額上限為 9,999,999,999 元。";
     private TextBox? amount;
     private TextBlock? amountError;
+    private Border? amountErrorFrame;
     private TextBox? stubPayee;
     private string? suggestedStubPayee;
     private TextBox? words;
@@ -230,6 +231,7 @@ internal sealed partial class WorkbenchWindow : Window
             inputs.Clear();
             amount = null;
             amountError = null;
+            amountErrorFrame = null;
             stubPayee = null;
             suggestedStubPayee = entry.Id == 0 && entry.StubPayee.Length == 0 ? entry.Payee : null;
             words = null;
@@ -314,6 +316,15 @@ internal sealed partial class WorkbenchWindow : Window
                     if (definition.Kind == FieldKind.Amount)
                         AutomationProperties.SetHelpText(control, AmountHelp);
                     field.Children.Add(label);
+                    var editor = control;
+                    if (definition.Kind == FieldKind.Amount)
+                    {
+                        amountErrorFrame = new Border
+                        {
+                            Classes = { "amount-error-frame" }, IsHitTestVisible = false, IsVisible = false
+                        };
+                        editor = new Grid { Children = { control, amountErrorFrame } };
+                    }
                     if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
                         var convert = new DockPanel();
@@ -334,10 +345,10 @@ internal sealed partial class WorkbenchWindow : Window
                         wholeOption.Margin = new Thickness(10, 0, 0, 0);
                         DockPanel.SetDock(wholeOption, Dock.Right);
                         convert.Children.Add(wholeOption);
-                        convert.Children.Add(control);
+                        convert.Children.Add(editor);
                         field.Children.Add(convert);
                     }
-                    else field.Children.Add(control);
+                    else field.Children.Add(editor);
                     if (definition.Kind == FieldKind.Amount)
                     {
                         amountError = new TextBlock { Classes = { "error" }, IsVisible = false, TextWrapping = TextWrapping.Wrap };
@@ -395,12 +406,12 @@ internal sealed partial class WorkbenchWindow : Window
 
     private void SetAmountError(string? message)
     {
-        if (amount is null || amountError is null) return;
+        if (amount is null || amountError is null || amountErrorFrame is null) return;
         if (message is null && amountError.IsVisible && status.Text == amountError.Text)
             Status("");
         amountError.Text = message;
         amountError.IsVisible = message is not null;
-        amount.Classes.Set("invalid-amount", message is not null);
+        amountErrorFrame.IsVisible = message is not null;
         AutomationProperties.SetHelpText(amount, message ?? AmountHelp);
     }
 
