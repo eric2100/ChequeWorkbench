@@ -6,13 +6,25 @@ interface
 
 uses ChequeData;
 
+type
+  TInputKind = (ikChequeDate, ikPayee, ikAmount, ikWords, ikStubDate,
+    ikStubPayee, ikMemo, ikText, ikDate);
+  TReportInput = record
+    Key, LabelText: string;
+    Kind: TInputKind;
+  end;
+  TReportInputs = array of TReportInput;
+
+function ReadReportInputs(const Template: string): TReportInputs;
+procedure CopyChequeTemplate(const Source, Destination: string);
 procedure PreviewCheque(const Template: string; const Entry: TCheque);
 procedure DesignCheque(const Template: string);
 procedure VerifyReport(const Template, PreparedFile: string; const Entry: TCheque);
 
 implementation
 
-uses SysUtils, Graphics, Printers, IntfGraphics, LR_Class, LR_Desgn, LR_View;
+uses Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils,
+  LR_Class, LR_Desgn, LR_View;
 
 type
   TChequeField = (StubDateField, StubPayeeField, StubAmountField, StubMemoField,
@@ -20,6 +32,11 @@ type
   TFieldPosition = record
     Name, LabelText: string;
     X, Y, W, H: Integer;
+  end;
+  TFieldInjector = class(TComponent)
+  public
+    Entry: TCheque;
+    procedure ReadMemo(Memo: TStringList; View: TfrView);
   end;
 
 const
@@ -36,6 +53,74 @@ const
   RasterScale = 4;
   FastReportA4Width = 210 / 25.4 * 96;
   FastReportA4Height = 297 / 25.4 * 96;
+  InputKinds: array[TChequeField] of TInputKind =
+    (ikStubDate,ikStubPayee,ikAmount,ikMemo,ikChequeDate,ikPayee,ikWords,ikAmount);
+  CommonKeys: array[ikChequeDate..ikMemo] of string =
+    ('DATE','PAYEE','AMOUNT','WORDS','STUB_DATE','STUB_PAYEE','MEMO');
+  CommonLabels: array[ikChequeDate..ikMemo] of string =
+    ('支票日期','支票抬頭','金額（新臺幣元）','中文金額','存根日期','存根抬頭','存根備註');
+
+function ReadInput(View: TfrView; out Field: TReportInput): Boolean;
+var Legacy: TChequeField; Kind: TInputKind; Key: string; Ch: Char; Suffix: Integer;
+begin
+  Field := Default(TReportInput);
+  for Legacy := Low(Legacy) to High(Legacy) do
+    if SameText(View.Name,Fields[Legacy].Name) then
+    begin
+      if not ((View is TfrPictureView) or (View is TfrMemoView)) then
+        raise Exception.CreateFmt('版型欄位 %s 必須是文字或圖片物件。',[View.Name]);
+      Field.Kind := InputKinds[Legacy];
+      Field.Key := CommonKeys[Field.Kind];
+      Field.LabelText := CommonLabels[Field.Kind];
+      Exit(True);
+    end;
+  if not SameText(Copy(View.Name,1,6),'INPUT_') then Exit(False);
+  if not (View is TfrMemoView) then
+    raise Exception.CreateFmt('版型欄位 %s 必須是 LazReport 的文字物件。',[View.Name]);
+  Key := UpperCase(Copy(View.Name,7,MaxInt));
+  if (Key = '') or (Length(Key) > 48) then
+    raise Exception.CreateFmt('版型欄位名稱無效：%s。',[View.Name]);
+  for Ch in Key do
+    if not (Ch in ['A'..'Z','0'..'9','_']) then
+      raise Exception.CreateFmt('版型欄位名稱無效：%s。',[View.Name]);
+  Suffix := Pos('__',Key);
+  if Suffix > 0 then SetLength(Key,Suffix-1);
+  if Key = '' then raise Exception.CreateFmt('版型欄位名稱無效：%s。',[View.Name]);
+  Field.Key := Key;
+  Field.Kind := ikText;
+  if Copy(Key,1,5) = 'DATE_' then Field.Kind := ikDate;
+  for Kind := ikChequeDate to ikMemo do
+    if CommonKeys[Kind] = Key then
+    begin
+      Field.Kind := Kind;
+      Field.LabelText := CommonLabels[Kind];
+      Break;
+    end;
+  if (View.Memo.Count > 0) and (Trim(View.Memo[0]) <> '') then
+    Field.LabelText := Trim(View.Memo[0]);
+  if Field.LabelText = '' then Field.LabelText := StringReplace(Key,'_',' ',[rfReplaceAll]);
+  Result := True;
+end;
+
+function CollectInputs(Report: TfrReport): TReportInputs;
+var I, J: Integer; Field: TReportInput; View: TfrView;
+begin
+  Result := nil;
+  if Report.Pages.Count <> 1 then
+    raise Exception.Create('套印版型須包含一個報表頁面。');
+  for I := 0 to Report.Pages[0].Objects.Count-1 do
+  begin
+    View := TfrView(Report.Pages[0].Objects[I]);
+    if not View.Visible or not ReadInput(View,Field) then Continue;
+    J := 0;
+    while (J < Length(Result)) and (Result[J].Key <> Field.Key) do Inc(J);
+    if J < Length(Result) then Continue;
+    SetLength(Result,J+1);
+    Result[J] := Field;
+  end;
+  if Length(Result) = 0 then
+    raise Exception.Create('版型沒有可填寫的欄位。請在設計器加入名稱以 INPUT_ 開頭的文字物件。');
+end;
 
 procedure DrawTextField(View: TfrPictureView; const Caption: string);
 var
@@ -85,8 +170,10 @@ var
   View: TfrPictureView;
   ScaleX, ScaleY: Double;
 begin
-  if FileExists(Template) then
+  if Template <> '' then
   begin
+    if not FileExistsUTF8(Template) then
+      raise Exception.Create('找不到選取的銀行版型，請重新匯入。');
     Report.LoadFromFile(Template);
     Exit;
   end;
@@ -107,32 +194,69 @@ begin
   end;
 end;
 
-function FieldText(Field: TChequeField; const Entry: TCheque): string;
+function ReadReportInputs(const Template: string): TReportInputs;
+var Report: TfrReport;
 begin
-  case Field of
-    StubDateField: Result := PrintDate(Entry.StubDate,False);
-    StubPayeeField: Result := Entry.StubPayee;
-    StubAmountField, AmountField: Result := IntToStr(Entry.Amount)+'.-';
-    StubMemoField: Result := Entry.Memo;
-    ChequeDateField: Result := PrintDate(Entry.ChequeDate,True);
-    PayeeField: Result := Entry.Payee;
-    WordsField: Result := Entry.AmountWords;
+  Report := TfrReport.Create(nil);
+  try
+    LoadLayout(Report,Template,False);
+    Result := CollectInputs(Report);
+  finally Report.Free; end;
+end;
+
+procedure CopyChequeTemplate(const Source, Destination: string);
+var Report: TfrReport;
+begin
+  Report := TfrReport.Create(nil);
+  try
+    LoadLayout(Report,Source,True);
+    CollectInputs(Report);
+    Report.SaveToFile(Destination);
+  finally Report.Free; end;
+end;
+
+function InputText(const Field: TReportInput; const Entry: TCheque; Legacy: Boolean): string;
+begin
+  case Field.Kind of
+    ikStubDate: Result := PrintDate(Entry.StubDate,False);
+    ikStubPayee: Result := Entry.StubPayee;
+    ikAmount:
+      begin
+        Result := IntToStr(Entry.Amount);
+        if Legacy then Result := Result+'.-';
+      end;
+    ikMemo: Result := Entry.Memo;
+    ikChequeDate: Result := PrintDate(Entry.ChequeDate,Legacy);
+    ikPayee: Result := Entry.Payee;
+    ikWords: Result := Entry.AmountWords;
+    ikText, ikDate: Result := ExtraValue(Entry,Field.Key);
   end;
 end;
 
+procedure TFieldInjector.ReadMemo(Memo: TStringList; View: TfrView);
+var Field: TReportInput;
+begin
+  if (View is TfrMemoView) and ReadInput(View,Field) then
+    Memo.Text := InputText(Field,Entry,not SameText(Copy(View.Name,1,6),'INPUT_'));
+end;
+
 procedure PrepareCheque(Report: TfrReport; const Template: string; const Entry: TCheque);
-var Field: TChequeField; Obj: TfrObject;
+var I: Integer; Field: TReportInput; View: TfrView; Injector: TFieldInjector;
 begin
   LoadLayout(Report,Template,False);
-  if Report.Pages.Count <> 1 then
-    raise Exception.Create('支票套印版型須包含一頁。');
-  for Field := Low(Field) to High(Field) do
+  CollectInputs(Report);
+  for I := 0 to Report.Pages[0].Objects.Count-1 do
   begin
-    Obj := Report.Pages[0].FindObject(Fields[Field].Name);
-    if not (Obj is TfrPictureView) then
-      raise Exception.CreateFmt('版型缺少欄位 %s。',[Fields[Field].Name]);
-    DrawTextField(TfrPictureView(Obj),FieldText(Field,Entry));
+    View := TfrView(Report.Pages[0].Objects[I]);
+    if not View.Visible or not ReadInput(View,Field) then Continue;
+    if View is TfrPictureView then
+      DrawTextField(TfrPictureView(View),InputText(Field,Entry,True))
+    else
+      View.Memo.Clear;
   end;
+  Injector := TFieldInjector.Create(Report);
+  Injector.Entry := Entry;
+  Report.OnEnterRect := @Injector.ReadMemo;
   Report.ShowProgress := False;
   if not Report.PrepareReport or (Report.EMFPages.Count <> 1) then
     raise Exception.Create('無法產生單頁支票報表。');
@@ -157,9 +281,9 @@ var Report: TfrReport;
 begin
   Report := TfrReport.Create(nil);
   try
-    if not FileExists(Template) then
+    if not FileExistsUTF8(Template) then
     begin
-      LoadLayout(Report,Template,True);
+      LoadLayout(Report,'',True);
       Report.SaveToFile(Template);
     end;
     Report.LoadFromFile(Template);
