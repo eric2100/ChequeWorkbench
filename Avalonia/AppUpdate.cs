@@ -57,7 +57,31 @@ internal static class AppUpdate
         return null;
     }
 
-    public static async Task Install(Release release)
+    internal static async Task CopyUpdate(Stream input, Stream output, long expectedSize, Action<int> progress)
+    {
+        if (expectedSize <= 0) throw new ArgumentOutOfRangeException(nameof(expectedSize));
+        var buffer = new byte[81920];
+        long received = 0;
+        var previousPercent = 0;
+        progress(0);
+        int count;
+        while ((count = await input.ReadAsync(buffer.AsMemory())) != 0)
+        {
+            if (expectedSize - received < count)
+                throw new InvalidDataException("下載的檔案大小不符。請重新下載。");
+            await output.WriteAsync(buffer.AsMemory(0, count));
+            received += count;
+            var percent = Math.Min(99, (int)(100.0 * received / expectedSize));
+            if (percent == previousPercent) continue;
+            previousPercent = percent;
+            progress(percent);
+        }
+        if (received != expectedSize)
+            throw new InvalidDataException("更新檔沒有下載完整。請重新下載。");
+        progress(100);
+    }
+
+    public static async Task Install(Release release, Action<int> progress)
     {
         var target = Environment.ProcessPath ?? throw new InvalidOperationException("找不到目前的執行檔。");
         if (!Path.GetFileName(target).Equals(AssetName, StringComparison.OrdinalIgnoreCase))
@@ -73,18 +97,11 @@ internal static class AppUpdate
             await using (var input = await response.Content.ReadAsStreamAsync())
             await using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
-                var buffer = new byte[81920];
-                int count;
-                while ((count = await input.ReadAsync(buffer)) != 0)
-                {
-                    if (output.Length + count > release.Size)
-                        throw new InvalidDataException("下載檔案大小與發布資訊不符。");
-                    await output.WriteAsync(buffer.AsMemory(0, count));
-                }
+                await CopyUpdate(input, output, release.Size, progress);
                 output.Position = 0;
-                if (output.Length != release.Size || !Convert.ToHexString(await SHA256.HashDataAsync(output))
+                if (!Convert.ToHexString(await SHA256.HashDataAsync(output))
                     .Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("更新檔案的 SHA-256 驗證失敗。");
+                    throw new InvalidDataException("更新檔未通過完整性檢查。請重新下載。");
             }
 
             static string Literal(string value) => "'" + value.Replace("'", "''") + "'";
@@ -113,7 +130,7 @@ internal static class AppUpdate
                     [IO.File]::Delete($backup)
                 } catch {
                     Add-Type -AssemblyName System.Windows.Forms
-                    [void][System.Windows.Forms.MessageBox]::Show("Update failed: $_", "ChequeWorkbench")
+                    [void][System.Windows.Forms.MessageBox]::Show("更新未完成。請重新開啟程式，或從專案網站下載新版。`r`n$_", "支票套印")
                 } finally {
                     [IO.File]::Delete($stage)
                 }

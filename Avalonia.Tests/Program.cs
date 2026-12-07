@@ -8,7 +8,9 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ChequeWorkbench.Avalonia;
@@ -36,7 +38,8 @@ try
     Dispatcher.UIThread.MainLoop(finished.Token);
     if (failure is not null) throw new InvalidOperationException("Form regression test failed.", failure);
     if (!completed) throw new TimeoutException("Form regression test timed out.");
-    Console.WriteLine("PASS: new, save, edit, reload and switch templates");
+    VerifyDownloadProgress().GetAwaiter().GetResult();
+    Console.WriteLine("PASS: cheque form, keyboard navigation and download progress");
 }
 finally
 {
@@ -49,26 +52,29 @@ static async Task VerifyForm(string folder)
     var window = new WorkbenchWindow(folder);
     window.Show();
     await Ready(window);
+    Require(window, HasText(window, "尚無支票紀錄") && !HasText(window, "尚未儲存"));
 
-    Click(window, "新增");
+    Click(window, "新增支票");
     Require(window, HasText(window, "新增支票。"));
 
     Amount(window).Text = "10001";
+    Require(window, HasText(window, "尚未儲存"));
     Whole(window).IsChecked = true;
     Require(window, Words(window).Text == "壹萬零壹元整");
     Click(window, "儲存紀錄");
-    Require(window, HasText(window, "已儲存紀錄 #1") && Whole(window).IsChecked == true);
+    Require(window, HasText(window, "已儲存紀錄 #1") && Whole(window).IsChecked == true
+        && !HasText(window, "尚未儲存"));
 
     Amount(window).Text = "10002";
     Click(window, "儲存紀錄");
     var history = Named<ListBox>(window, "支票紀錄");
     Require(window, HasText(window, "已儲存紀錄 #1") && history.ItemCount == 1);
-    Click(window, "新增");
+    Click(window, "新增支票");
     Require(window, HasText(window, "新增支票。") && Whole(window).IsChecked == false
         && string.IsNullOrEmpty(Amount(window).Text));
 
     history.SelectedIndex = 0;
-    Click(window, "載入選取紀錄");
+    Click(window, "開啟這筆紀錄");
     await Ready(window);
     Require(window, HasText(window, "已載入紀錄 #1") && Amount(window).Text == "10002"
         && Words(window).Text == "壹萬零貳元整" && Whole(window).IsChecked == true);
@@ -80,8 +86,71 @@ static async Task VerifyForm(string folder)
     bank.SelectedItem = "合作金庫";
     await Ready(window);
     Require(window, bank.SelectedItem is "合作金庫" && Whole(window).IsChecked == false);
+
+    Amount(window).Text = "0";
+    Click(window, "儲存紀錄");
+    Require(window, HasText(window, "金額須為 1 至 9,999,999,999 的整數，請輸入半形數字。") && history.ItemCount == 1);
+    Amount(window).Text = "";
+
+    window.Width = 440;
+    await Task.Delay(80);
+    var archiveTab = Controls<RadioButton>(window).Single(t => t.Content is "支票紀錄");
+    Require(window, archiveTab.IsEffectivelyVisible && !history.IsEffectivelyVisible);
+    Press(window, Key.F6);
+    Require(window, history.IsEffectivelyVisible && !Amount(window).IsEffectivelyVisible);
+    var search = Named<TextBox>(window, "搜尋支票紀錄");
+    Require(window, search.IsFocused);
+    Press(window, Key.F6);
+    Require(window, !history.IsEffectivelyVisible);
+    Press(window, Key.F, KeyModifiers.Control);
+    Require(window, search.IsFocused);
+    search.Text = "找不到的測試關鍵字";
+    Click(window, "搜尋");
+    Require(window, HasText(window, "找不到符合的紀錄") && !Named<Button>(window, "開啟這筆紀錄").IsEffectivelyEnabled);
+    search.Text = "";
+    Click(window, "搜尋");
+    history.SelectedIndex = 0;
+    Click(window, "開啟這筆紀錄");
+    await Ready(window);
+    Require(window, Amount(window).IsEffectivelyVisible && !history.IsEffectivelyVisible);
+    Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+    await Task.Delay(40);
+    Require(window, window.ActualThemeVariant == ThemeVariant.Dark && HasText(window, "編輯支票 #1"));
     window.Close();
 }
+
+static async Task VerifyDownloadProgress()
+{
+    const int size = 321_000;
+    using var source = new MemoryStream(new byte[size]);
+    using var target = new MemoryStream();
+    var progress = new List<int>();
+    await AppUpdate.CopyUpdate(source, target, size, progress.Add);
+    if (target.Length != size || progress.First() != 0 || progress.Last() != 100
+        || progress.Count < 4 || !progress.SequenceEqual(progress.Distinct().Order()))
+        throw new InvalidOperationException("Download percentages did not rise from 0 to 100.");
+
+    foreach (var length in new[] { size - 1, size + 1 })
+    {
+        source.Position = 0;
+        target.SetLength(0);
+        progress.Clear();
+        try
+        {
+            await AppUpdate.CopyUpdate(source, target, length, progress.Add);
+            throw new InvalidOperationException("The download accepted a file of the wrong size.");
+        }
+        catch (InvalidDataException) when (!progress.Contains(100)) { }
+    }
+}
+
+static void Press(Window window, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
+    window.RaiseEvent(new KeyEventArgs
+    {
+        RoutedEvent = InputElement.KeyDownEvent,
+        Key = key,
+        KeyModifiers = modifiers
+    });
 
 static IEnumerable<T> Controls<T>(Window window) where T : Control =>
     window.GetVisualDescendants().OfType<T>();
@@ -92,17 +161,17 @@ static T Named<T>(Window window, string name) where T : Control =>
 static TextBox Amount(Window window) => Named<TextBox>(window, "金額（新臺幣元）");
 static TextBox Words(Window window) => Named<TextBox>(window, "中文金額");
 static CheckBox Whole(Window window) => Controls<CheckBox>(window).Single();
-static bool HasText(Window window, string text) => Controls<TextBlock>(window).Any(t => t.Text == text);
+static bool HasText(Window window, string text) => Controls<TextBlock>(window).Any(t => t.IsEffectivelyVisible && t.Text == text);
 
 static Button Action(Window window, string label) =>
-    Controls<Button>(window).Single(b => b.Content is string text && text == label);
+    Named<Button>(window, label);
 
 static void Click(Window window, string label) =>
     Action(window, label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
 static async Task Ready(Window window)
 {
-    for (var attempt = 0; attempt < 200 && !Action(window, "新增").IsEffectivelyEnabled; attempt++)
+    for (var attempt = 0; attempt < 200 && !Action(window, "新增支票").IsEffectivelyEnabled; attempt++)
         await Task.Delay(20);
 }
 

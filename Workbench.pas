@@ -257,7 +257,7 @@ begin
   AddColumn('支票日期',100);
   AddColumn('抬頭',105);
   AddColumn('金額',95);
-  OpenButton := AddButton(Archive,'載入選取紀錄',24,478,148,@OpenClick);
+  OpenButton := AddButton(Archive,'開啟這筆紀錄',24,478,148,@OpenClick);
   Archive.OnResize := @ResizeArchive;
   ResizeArchive(Archive);
 
@@ -676,7 +676,7 @@ end;
 procedure TWorkbench.ConvertClick(Sender: TObject);
 begin
   AmountChanged(Sender);
-  if WordsEdit.Text = '' then SetStatus('請先輸入有效金額。',True)
+  if WordsEdit.Text = '' then SetStatus('請先輸入 1 元以上的整數。',True)
   else SetStatus('已更新中文金額。');
 end;
 
@@ -718,7 +718,7 @@ begin
   SavedEntry := CurrentEntry;
   try
     if (CurrentID = '') and (TemplatePath = '') and FileExistsUTF8(CoopTemplate) then
-      raise Exception.Create('請先修復資料夾內的合作金庫自訂版型 cheque.lrf。');
+      raise Exception.Create('請先修復合作金庫的自訂版型 cheque.lrf，再調整版型。');
     if not FileExistsUTF8(TemplatePath) and (CurrentID <> '') then
       raise Exception.Create('找不到目前的版型檔案，請重新匯入。');
     if CurrentID = '' then DesignCheque(CoopTemplate) else DesignCheque(TemplatePath);
@@ -744,7 +744,7 @@ var Entry: TCheque;
 begin
   if Records.Selected = nil then
   begin
-    SetStatus('請先選取一筆紀錄。',True);
+    SetStatus('請先選一筆紀錄。',True);
     Exit;
   end;
   if not CanDiscard then Exit;

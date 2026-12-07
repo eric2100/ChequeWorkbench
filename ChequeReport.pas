@@ -24,6 +24,7 @@ procedure VerifyReport(const Template, PreparedFile: string; const Entry: TChequ
 implementation
 
 uses Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils,
+  Controls, Forms, StdCtrls, ExtCtrls,
   LR_Class, LR_Desgn, LR_View;
 
 type
@@ -37,6 +38,13 @@ type
   public
     Entry: TCheque;
     procedure ReadMemo(Memo: TStringList; View: TfrView);
+  end;
+  TPreviewActions = class(TComponent)
+  public
+    Fields: TReportInputs;
+    Entry: TCheque;
+    procedure AddControls(var Preview: TfrPreviewForm);
+    procedure ShowText(Sender: TObject);
   end;
 
 const
@@ -107,7 +115,7 @@ var I, J: Integer; Field: TReportInput; View: TfrView;
 begin
   Result := nil;
   if Report.Pages.Count <> 1 then
-    raise Exception.Create('套印版型須包含一個報表頁面。');
+    raise Exception.Create('套印版型只能有一頁。');
   for I := 0 to Report.Pages[0].Objects.Count-1 do
   begin
     View := TfrView(Report.Pages[0].Objects[I]);
@@ -173,7 +181,7 @@ begin
   if Template <> '' then
   begin
     if not FileExistsUTF8(Template) then
-      raise Exception.Create('找不到選取的銀行版型，請重新匯入。');
+      raise Exception.Create('找不到這個銀行版型。請重新匯入。');
     Report.LoadFromFile(Template);
     Exit;
   end;
@@ -240,11 +248,11 @@ begin
     Memo.Text := InputText(Field,Entry,not SameText(Copy(View.Name,1,6),'INPUT_'));
 end;
 
-procedure PrepareCheque(Report: TfrReport; const Template: string; const Entry: TCheque);
+function PrepareCheque(Report: TfrReport; const Template: string; const Entry: TCheque): TReportInputs;
 var I: Integer; Field: TReportInput; View: TfrView; Injector: TFieldInjector;
 begin
   LoadLayout(Report,Template,False);
-  CollectInputs(Report);
+  Result := CollectInputs(Report);
   for I := 0 to Report.Pages[0].Objects.Count-1 do
   begin
     View := TfrView(Report.Pages[0].Objects[I]);
@@ -259,17 +267,77 @@ begin
   Report.OnEnterRect := @Injector.ReadMemo;
   Report.ShowProgress := False;
   if not Report.PrepareReport or (Report.EMFPages.Count <> 1) then
-    raise Exception.Create('無法產生單頁支票報表。');
+    raise Exception.Create('無法產生單頁支票預覽。請檢查版型設定。');
+end;
+
+procedure TPreviewActions.ShowText(Sender: TObject);
+const FieldSeparator: string = '：';
+var Dialog: TForm; Memo: TMemo; CloseButton: TButton; Field: TReportInput;
+begin
+  Dialog := TForm.CreateNew(nil);
+  try
+    Dialog.Caption := '套印內容';
+    Dialog.Position := poOwnerFormCenter;
+    Dialog.ClientWidth := 520;
+    Dialog.ClientHeight := 350;
+    Memo := TMemo.Create(Dialog);
+    Memo.Parent := Dialog;
+    Memo.Align := alClient;
+    Memo.ReadOnly := True;
+    Memo.ScrollBars := ssAutoVertical;
+    Memo.AccessibleName := '套印欄位與內容';
+    for Field in Fields do
+      Memo.Lines.Add(Field.LabelText+FieldSeparator+InputText(Field,Entry,False));
+    CloseButton := TButton.Create(Dialog);
+    CloseButton.Parent := Dialog;
+    CloseButton.Align := alBottom;
+    CloseButton.Caption := '關閉';
+    CloseButton.ModalResult := mrCancel;
+    CloseButton.Cancel := True;
+    Dialog.ActiveControl := Memo;
+    Dialog.ShowModal;
+  finally Dialog.Free; end;
+end;
+
+procedure TPreviewActions.AddControls(var Preview: TfrPreviewForm);
+var Bar: TPanel; TextButton, PrintButton: TButton;
+begin
+  Bar := TPanel.Create(Preview);
+  Bar.Parent := Preview;
+  Bar.Align := alTop;
+  Bar.Top := Preview.PanTop.BoundsRect.Bottom;
+  Bar.Height := Preview.Scale96ToForm(45);
+  Bar.BevelOuter := bvNone;
+  Bar.BorderWidth := Preview.Scale96ToForm(4);
+  PrintButton := TButton.Create(Bar);
+  PrintButton.Parent := Bar;
+  PrintButton.Align := alLeft;
+  PrintButton.Width := Preview.Scale96ToForm(205);
+  PrintButton.Caption := '選擇印表機並列印(&P)…';
+  PrintButton.AccessibleName := '選擇印表機並列印';
+  PrintButton.Enabled := Printer.Printers.Count > 0;
+  PrintButton.OnClick := @Preview.PrintBtnClick;
+  TextButton := TButton.Create(Bar);
+  TextButton.Parent := Bar;
+  TextButton.Left := PrintButton.BoundsRect.Right;
+  TextButton.Align := alLeft;
+  TextButton.Width := Preview.Scale96ToForm(150);
+  TextButton.Caption := '查看套印內容(&T)';
+  TextButton.AccessibleName := '查看套印內容';
+  TextButton.OnClick := @ShowText;
 end;
 
 procedure PreviewCheque(const Template: string; const Entry: TCheque);
-var Report: TfrReport;
+var Report: TfrReport; Actions: TPreviewActions;
 begin
   Report := TfrReport.Create(nil);
   try
-    PrepareCheque(Report,Template,Entry);
+    Actions := TPreviewActions.Create(Report);
+    Actions.Fields := PrepareCheque(Report,Template,Entry);
     Report.ModifyPrepared := False;
     Report.PreviewButtons := [pbZoom,pbPrint,pbExit];
+    Actions.Entry := Entry;
+    Report.OnBeforePreview := @Actions.AddControls;
     Report.ShowPreparedReport;
   finally
     Report.Free;

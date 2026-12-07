@@ -1,5 +1,6 @@
 ﻿using Avalonia;
 using System;
+using System.Globalization;
 
 namespace ChequeWorkbench.Avalonia;
 
@@ -13,6 +14,8 @@ class Program
     {
         if (args is ["--smoke-test", var directory, var legacyFixtures])
             return SmokeTest.Run(directory, legacyFixtures).GetAwaiter().GetResult();
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.GetCultureInfo("zh-TW");
+        CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.DefaultThreadCurrentCulture;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

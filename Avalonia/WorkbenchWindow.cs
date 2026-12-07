@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -15,7 +14,7 @@ using Avalonia.Platform.Storage;
 
 namespace ChequeWorkbench.Avalonia;
 
-internal sealed class WorkbenchWindow : Window
+internal sealed partial class WorkbenchWindow : Window
 {
     private const string Repository = "https://github.com/eric2100/ChequeWorkbench";
     private readonly string folder;
@@ -24,14 +23,14 @@ internal sealed class WorkbenchWindow : Window
     private ChequeStore store = null!;
     private Cheque current = new();
     private string layout = "";
-    private readonly Dictionary<ReportField, Control> inputs = new();
-    private readonly ComboBox templates = new() { MinWidth = 165 };
-    private readonly StackPanel fields = new() { Spacing = 12 };
+    private readonly Dictionary<ReportField, (Control Control, string Original)> inputs = new();
+    private readonly ComboBox templates = new();
+    private readonly StackPanel fields = new();
     private readonly TextBlock editTitle = Heading("新增支票", 24);
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBox search = new() { PlaceholderText = "抬頭、備註、日期或版型" };
+    private readonly TextBox search = new();
     private readonly ListBox history = new();
-    private readonly DockPanel shell = new() { Margin = new Thickness(24) };
+    private readonly DockPanel shell = new();
     private TextBox? amount;
     private TextBox? words;
     private CheckBox? whole;
@@ -44,90 +43,14 @@ internal sealed class WorkbenchWindow : Window
     {
         this.folder = folder;
         Title = $"支票套印 · v{AppUpdate.Version}";
-        Width = 1130;
-        Height = 780;
-        MinWidth = 850;
-        MinHeight = 590;
-        FontFamily = new FontFamily("Microsoft JhengHei");
+        Width = 1200;
+        Height = 810;
+        MinWidth = 440;
+        MinHeight = 520;
+        Classes.Add("workbench");
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        var help = new MenuItem { Header = "說明" };
-        help.Items.Add(MenuAction("檢查更新", () => CheckUpdate(true)));
-        help.Items.Add(MenuAction("專案網站", () => { LaunchRepository(); return Task.CompletedTask; }));
-        help.Items.Add(MenuAction("關於支票套印", async () => { await Ask("關於支票套印", $"支票套印 {AppUpdate.Version} · C# / Avalonia UI", "關閉"); }));
-        var menu = new Menu { Margin = new Thickness(0, 0, 0, 12) };
-        var layoutMenu = new MenuItem { Header = "版型" };
-        layoutMenu.Items.Add(MenuAction("匯入版型", Import));
-        layoutMenu.Items.Add(MenuAction("複製目前版型", Copy));
-        layoutMenu.Items.Add(MenuAction("調整版型", Design));
-        menu.Items.Add(layoutMenu);
-        menu.Items.Add(help);
-        DockPanel.SetDock(menu, Dock.Top);
-        shell.Children.Add(menu);
-
-        var bar = new WrapPanel { Orientation = Orientation.Horizontal };
-        bar.Children.Add(new TextBlock { Text = "銀行版型", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 8) });
-        templates.Margin = new Thickness(0, 0, 8, 8);
-        AutomationProperties.SetName(templates, "銀行版型");
-        bar.Children.Add(templates);
-        bar.Children.Add(Button("匯入版型", Import));
-        bar.Children.Add(Button("複製版型", Copy));
-        bar.Children.Add(Button("調整版型", Design));
-        DockPanel.SetDock(bar, Dock.Top);
-        shell.Children.Add(bar);
-
-        status.Margin = new Thickness(0, 12, 0, 0);
-        DockPanel.SetDock(status, Dock.Bottom);
-        shell.Children.Add(status);
-
-        var editor = new DockPanel();
-        editTitle.Margin = new Thickness(0, 0, 0, 12);
-        DockPanel.SetDock(editTitle, Dock.Top);
-        editor.Children.Add(editTitle);
-        var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-        actions.Children.Add(Button("新增", New));
-        actions.Children.Add(Button("儲存紀錄", Save));
-        var preview = Button("預覽與列印", async () => { await ReportClient.Run("preview", layout, BuildEntry()); });
-        preview.Classes.Add("accent");
-        actions.Children.Add(preview);
-        DockPanel.SetDock(actions, Dock.Bottom);
-        editor.Children.Add(actions);
-        editor.Children.Add(new ScrollViewer { Content = fields, HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
-
-        var archive = new DockPanel();
-        var archiveTitle = Heading("支票紀錄", 24);
-        archiveTitle.Margin = new Thickness(0, 0, 0, 12);
-        DockPanel.SetDock(archiveTitle, Dock.Top);
-        archive.Children.Add(archiveTitle);
-        var searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-        var searchButton = Button("搜尋", Find);
-        searchButton.Margin = new Thickness(8, 0, 0, 0);
-        DockPanel.SetDock(searchButton, Dock.Right);
-        searchBar.Children.Add(searchButton);
-        AutomationProperties.SetName(search, "搜尋支票紀錄");
-        searchBar.Children.Add(search);
-        DockPanel.SetDock(searchBar, Dock.Top);
-        archive.Children.Add(searchBar);
-        var open = Button("載入選取紀錄", Open);
-        open.Margin = new Thickness(0, 12, 0, 0);
-        DockPanel.SetDock(open, Dock.Bottom);
-        archive.Children.Add(open);
-        var columns = HistoryRow("編號","銀行版型","支票日期","支票抬頭","金額");
-        DockPanel.SetDock(columns, Dock.Top);
-        archive.Children.Add(columns);
-        history.ItemTemplate = new FuncDataTemplate<Cheque>((entry, _) => entry is null ? null :
-            HistoryRow($"#{entry.Id}", DisplayName(entry.TemplateId), entry.ChequeDate, entry.Payee,
-                entry.Amount == 0 ? "" : entry.Amount.ToString("N0")));
-        AutomationProperties.SetName(history, "支票紀錄");
-        archive.Children.Add(history);
-
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("5*,24,6*") };
-        body.Children.Add(Card(editor));
-        var right = Card(archive);
-        Grid.SetColumn(right, 2);
-        body.Children.Add(right);
-        shell.Children.Add(body);
-        Content = shell;
+        ComposeWorkspace();
 
         templates.SelectionChanged += async (_, _) => { if (!loading) await Run(ChangeTemplate); };
         search.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Run(Find); };
@@ -154,6 +77,7 @@ internal sealed class WorkbenchWindow : Window
         };
         Opened += async (_, _) =>
         {
+            FitInitialWindow();
             await Run(Initialize);
             if (store is not null)
                 await CheckUpdate(false);
@@ -162,66 +86,22 @@ internal sealed class WorkbenchWindow : Window
 
     private static string DisplayName(string id) => id.Length == 0 ? ChequeStore.DefaultTemplate : id;
 
-    private static TextBlock Heading(string text, double size) =>
-        new() { Text = text, FontSize = size, FontWeight = FontWeight.SemiBold };
-
-    private static Border Card(Control content) => new()
-    {
-        Child = content, Padding = new Thickness(18), CornerRadius = new CornerRadius(12),
-        BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#657583"))
-    };
-
-    private static Grid HistoryRow(params string[] values)
-    {
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("54,94,96,*,102"), Margin = new Thickness(6, 5) };
-        for (var index = 0; index < values.Length; index++)
-        {
-            var cell = new TextBlock
-            {
-                Text = values[index], TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 0, 6, 0),
-                TextAlignment = index == 4 ? TextAlignment.Right : TextAlignment.Left
-            };
-            ToolTip.SetTip(cell, values[index]);
-            Grid.SetColumn(cell, index);
-            row.Children.Add(cell);
-        }
-        return row;
-    }
-
-    private Button Button(string label, Func<Task> action)
-    {
-        var button = new Button { Content = label, MinHeight = 44, Margin = new Thickness(0, 0, 8, 8), VerticalContentAlignment = VerticalAlignment.Center };
-        button.Click += async (_, _) => await Run(action);
-        return button;
-    }
-
-    private MenuItem MenuAction(string label, Func<Task> action)
-    {
-        var item = new MenuItem { Header = label };
-        item.Click += async (_, _) => await Run(action);
-        return item;
-    }
-
     private async Task Run(Func<Task> action)
     {
         if (busy) return;
+        var lastFocus = FocusManager?.GetFocusedElement() as Control;
         busy = true;
-        shell.IsEnabled = false;
+        SetBusy(true);
         try { await action(); }
-        catch (Exception ex) { Status(ex.Message, true); }
+        catch (Exception ex) { ReportError(ex); }
         finally
         {
-            shell.IsEnabled = true;
+            SetBusy(false);
             busy = false;
+            if (lastFocus is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
+                && FocusManager?.GetFocusedElement() is not Control { IsEffectivelyEnabled: true })
+                lastFocus.Focus();
         }
-    }
-
-    private void Status(string message, bool error = false)
-    {
-        status.Text = message;
-        if (error) status.Foreground = Brushes.IndianRed;
-        else status.ClearValue(TextBlock.ForegroundProperty);
     }
 
     private async Task Initialize()
@@ -234,10 +114,11 @@ internal sealed class WorkbenchWindow : Window
         {
             ShowEntry(new Cheque(), "", await ReportClient.Inputs(""));
             RefreshHistory();
-            Status($"合作金庫自訂版型無法讀取。暫時使用內建版型。{ex.Message}", true);
+            Status("打不開合作金庫的自訂版型，已暫時改用內建版型。", true, ex.Message);
             return;
         }
         RefreshHistory();
+        Status("");
     }
 
     private void ListTemplates()
@@ -296,7 +177,7 @@ internal sealed class WorkbenchWindow : Window
             current = entry;
             layout = path;
             templates.SelectedItem = DisplayName(entry.TemplateId);
-            editTitle.Text = entry.Id == 0 ? "新增支票" : $"編輯紀錄 #{entry.Id}";
+            editTitle.Text = entry.Id == 0 ? "新增支票" : $"編輯支票 #{entry.Id}";
             fields.Children.Clear();
             inputs.Clear();
             amount = null;
@@ -311,7 +192,13 @@ internal sealed class WorkbenchWindow : Window
                 _ => "其他欄位"
             }))
             {
-                fields.Children.Add(Heading(group.Key, 17));
+                fields.Children.Add(new Border
+                {
+                    Classes = { "rule" },
+                    BorderThickness = new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(0, 2, 0, 7),
+                    Child = Heading(group.Key, 17, 3)
+                });
                 Grid? pair = null;
                 foreach (var definition in group)
                 {
@@ -327,38 +214,59 @@ internal sealed class WorkbenchWindow : Window
                             CustomDateFormatString = "yyyy-MM-dd",
                             MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch
                         };
-                        day.SelectedDateChanged += (_, _) => { if (!loading) dirty = true; };
+                        day.SelectedDateChanged += (_, _) => { if (!loading) TrackChanges(); };
                         control = day;
                     }
                     else
                     {
-                        var edit = new TextBox { Text = value, MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center };
+                        var edit = new TextBox
+                        {
+                            Text = value, MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center
+                        };
                         edit.PropertyChanged += (_, change) =>
                         {
                             if (loading || change.Property != TextBox.TextProperty) return;
-                            dirty = true;
-                            if (definition.Kind == FieldKind.Amount) ConvertAmount();
+                            if (definition.Kind == FieldKind.Amount && ReferenceEquals(amount, edit)
+                                && !string.Equals(change.GetOldValue<string?>() ?? "", edit.Text ?? "", StringComparison.Ordinal))
+                                ConvertAmount();
+                            else
+                                TrackChanges();
                         };
-                        if (definition.Kind == FieldKind.Amount) amount = edit;
+                        if (definition.Kind == FieldKind.Amount)
+                        {
+                            edit.TextAlignment = TextAlignment.Right;
+                            amount = edit;
+                        }
                         if (definition.Kind == FieldKind.Words) words = edit;
                         control = edit;
                     }
                     AutomationProperties.SetName(control, definition.Label);
-                    inputs.Add(definition, control);
+                    inputs.Add(definition, (control, ReadControl(control)));
                     var field = new StackPanel { Spacing = 4 };
-                    field.Children.Add(new TextBlock { Text = definition.Label });
+                    var label = new TextBlock { Text = definition.Label, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold };
+                    AutomationProperties.SetLabeledBy(control, label);
+                    if (definition.Kind is FieldKind.Date or FieldKind.ChequeDate or FieldKind.StubDate)
+                        AutomationProperties.SetHelpText(control, "請輸入西元日期，格式為年、月、日，例如 2026-12-07。");
+                    if (definition.Kind == FieldKind.Amount)
+                        AutomationProperties.SetHelpText(control, "請輸入半形整數，金額上限為 9,999,999,999 元。");
+                    field.Children.Add(label);
                     if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
                         var convert = new DockPanel();
-                        var convertButton = Button("重新轉換", () =>
+                        var convertButton = Command("重算中文金額", "↻", () =>
                         {
                             ConvertAmount();
-                            Status(string.IsNullOrEmpty(words?.Text) ? "請先輸入有效金額。" : "已更新中文金額。", string.IsNullOrEmpty(words?.Text));
+                            Status(string.IsNullOrEmpty(words?.Text) ? "請先輸入 1 元以上的整數。" : "已更新中文金額。", string.IsNullOrEmpty(words?.Text));
                             return Task.CompletedTask;
                         });
+                        convertButton.Margin = new Thickness(8, 0, 0, 0);
                         DockPanel.SetDock(convertButton, Dock.Right);
                         convert.Children.Add(convertButton);
-                        wholeOption.IsCheckedChanged += (_, _) => { if (!loading) ConvertAmount(); };
+                        wholeOption.IsCheckedChanged += (_, _) =>
+                        {
+                            if (!loading && ReferenceEquals(whole, wholeOption)) ConvertAmount();
+                        };
+                        wholeOption.Margin = new Thickness(10, 0, 0, 0);
                         DockPanel.SetDock(wholeOption, Dock.Right);
                         convert.Children.Add(wholeOption);
                         convert.Children.Add(control);
@@ -381,7 +289,7 @@ internal sealed class WorkbenchWindow : Window
                     else fields.Children.Add(field);
                 }
             }
-            dirty = false;
+            SetDirty(false);
         }
         finally { loading = false; }
     }
@@ -400,11 +308,19 @@ internal sealed class WorkbenchWindow : Window
 
     private void ConvertAmount()
     {
-        dirty = true;
         if (words is not null && amount is not null)
             words.Text = ChequeFormat.ReadAmount(amount.Text ?? "", out var value)
                 ? ChequeFormat.Words(value, whole?.IsChecked == true) : "";
+        TrackChanges();
     }
+
+    private static string ReadControl(Control control) => control is CalendarDatePicker day
+        ? day.SelectedDate is { } date ? ChequeFormat.Date(date) : ""
+        : ((TextBox)control).Text ?? "";
+
+    private void TrackChanges() =>
+        SetDirty((whole is not null && (whole.IsChecked == true) != current.Whole)
+            || inputs.Values.Any(field => ReadControl(field.Control) != field.Original));
 
     private Cheque BuildEntry()
     {
@@ -420,12 +336,11 @@ internal sealed class WorkbenchWindow : Window
         }
         if (whole is not null)
             entry = entry with { Whole = whole.IsChecked == true };
-        foreach (var (field, control) in inputs)
+        foreach (var (field, input) in inputs)
         {
-            var value = control is CalendarDatePicker day
-                ? day.SelectedDate is { Year: > 1911 } date ? ChequeFormat.Date(date)
-                    : throw new InvalidOperationException($"請輸入有效的{field.Label}。")
-                : ((TextBox)control).Text?.Trim() ?? "";
+            if (input.Control is CalendarDatePicker day && day.SelectedDate is not { Year: > 1911 })
+                throw new InvalidOperationException($"請檢查「{field.Label}」的日期。");
+            var value = ReadControl(input.Control).Trim();
             entry = field.Kind switch
             {
                 FieldKind.ChequeDate => entry with { ChequeDate = value },
@@ -445,17 +360,21 @@ internal sealed class WorkbenchWindow : Window
     private void RefreshHistory()
     {
         var records = store.Search(search.Text ?? "");
-        history.ItemsSource = records;
-        Status(records.Count == 0 ? "沒有符合條件的支票紀錄。" : $"共 {records.Count} 筆紀錄");
+        UpdateArchive(records, !string.IsNullOrWhiteSpace(search.Text));
     }
 
-    private Task Find() { RefreshHistory(); return Task.CompletedTask; }
+    private Task Find()
+    {
+        RefreshHistory();
+        Status("");
+        return Task.CompletedTask;
+    }
 
     private async Task New()
     {
         if (!await CanDiscard()) return;
         ShowEntry(new Cheque { TemplateId = current.TemplateId }, layout, inputs.Keys.ToArray());
-        inputs.Values.FirstOrDefault()?.Focus();
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(FocusEditor);
         Status("新增支票。");
     }
 
@@ -471,9 +390,11 @@ internal sealed class WorkbenchWindow : Window
     private async Task Open()
     {
         if (history.SelectedItem is not Cheque entry)
-            throw new InvalidOperationException("請先選取一筆紀錄。");
+            throw new InvalidOperationException("請先選一筆紀錄。");
         if (!await CanDiscard()) return;
         await Select(entry);
+        editorTab.IsChecked = true;
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(FocusEditor);
         Status($"已載入紀錄 #{entry.Id}");
     }
 
@@ -487,7 +408,7 @@ internal sealed class WorkbenchWindow : Window
         });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not string source) return;
         if (!Path.GetExtension(source).Equals(".lrf", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("請選擇 LazReport 的 .lrf 檔案。");
+            throw new InvalidOperationException("請選擇副檔名為 .lrf 的 LazReport 版型。");
         var name = Path.GetFileNameWithoutExtension(source);
         var destination = NewLayoutPath(name);
         var definitions = await ReportClient.Inputs(source);
@@ -522,10 +443,10 @@ internal sealed class WorkbenchWindow : Window
     private string NewLayoutPath(string name)
     {
         if (name.Length is 0 or > 150 || name.EndsWith('.') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            throw new InvalidOperationException("請輸入有效的版型名稱。");
+            throw new InvalidOperationException("請換個版型名稱，最多 150 個字，結尾不能是句點。");
         var destination = Path.Combine(Library, name + ".lrf");
         if (name.Equals(ChequeStore.DefaultTemplate, StringComparison.OrdinalIgnoreCase) || File.Exists(destination))
-            throw new InvalidOperationException("已有同名版型，請使用其他名稱。");
+            throw new InvalidOperationException("這個名稱已有版型使用，請換個名稱。");
         return destination;
     }
 
@@ -533,33 +454,35 @@ internal sealed class WorkbenchWindow : Window
     {
         if (!await CanDiscard()) return;
         if (current.TemplateId.Length == 0 && layout.Length == 0 && File.Exists(Coop))
-            throw new InvalidOperationException("請先修復資料夾內的合作金庫自訂版型 cheque.lrf。");
+            throw new InvalidOperationException("請先修復合作金庫的自訂版型 cheque.lrf，再調整版型。");
         var path = current.TemplateId.Length == 0 ? Coop : LayoutFor(current.TemplateId);
         await ReportClient.Run("design", path);
         await Select(current);
     }
 
     private Task<bool> CanDiscard() => !dirty ? Task.FromResult(true) :
-        Ask("尚未儲存", "捨棄目前尚未儲存的變更？", "捨棄", "繼續編輯");
+        Ask("尚未儲存", "變更還沒儲存。要捨棄這些變更嗎？", "捨棄", "繼續編輯");
 
     private Task<bool> Ask(string title, string message, string accept, string? cancel = null, Control? input = null)
     {
         var dialog = new Window
         {
-            Title = title, Width = 440, SizeToContent = SizeToContent.Height, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily
+            Title = title, Width = 460, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Classes = { "workbench" }
         };
-        var content = new StackPanel { Margin = new Thickness(22), Spacing = 16 };
+        var content = new StackPanel { Margin = new Thickness(24), Spacing = 18 };
+        content.Children.Add(Heading(title, 20));
         content.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
         if (input is not null) content.Children.Add(input);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         if (cancel is not null)
         {
-            var no = new Button { Content = cancel, IsCancel = true, MinHeight = 44 };
+            var no = new Button { Content = cancel, IsCancel = true, Classes = { "command" } };
             no.Click += (_, _) => dialog.Close(false);
             actions.Children.Add(no);
         }
-        var yes = new Button { Content = accept, IsDefault = cancel is null || input is not null, MinHeight = 44 };
+        var yes = new Button { Content = accept, IsDefault = cancel is null || input is not null, Classes = { "command" } };
+        if (cancel is null || input is not null) yes.Classes.Add("primary");
         yes.Click += (_, _) => dialog.Close(true);
         actions.Children.Add(yes);
         content.Children.Add(actions);
@@ -588,15 +511,20 @@ internal sealed class WorkbenchWindow : Window
 
     private async Task OfferUpdate(bool manual, AppUpdate.Release? release = null)
     {
-        release ??= await AppUpdate.Check();
         if (release is null)
         {
-            if (manual) Status("目前沒有可安裝的 Avalonia 正式更新。");
+            Status("正在檢查更新…");
+            release = await AppUpdate.Check();
+        }
+        if (release is null)
+        {
+            if (manual) Status("目前沒有新版可下載。");
             return;
         }
-        if (!await CanDiscard() || !await Ask("有可用的更新", $"下載並安裝 {release.Tag}？", "下載並安裝", "稍後")) return;
-        Status("正在下載並驗證更新…");
-        await AppUpdate.Install(release);
+        if (!await CanDiscard() || !await Ask("有新版本", $"要下載並安裝 {release.Tag} 嗎？", "下載並安裝", "稍後")) return;
+        Status("正在下載更新…");
+        try { await AppUpdate.Install(release, ShowDownloadProgress); }
+        finally { downloadProgress.IsVisible = false; }
         closing = true;
         Close();
     }

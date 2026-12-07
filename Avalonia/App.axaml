@@ -1,10 +1,147 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent="using:Avalonia.Themes.Fluent2"
              x:Class="ChequeWorkbench.Avalonia.App"
              RequestedThemeVariant="Default">
-             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
-
-    <Application.Styles>
-        <Fluent2Theme />
-    </Application.Styles>
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="WorkbenchPaper" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="WorkbenchDesk" Color="#F3F7F6" />
+          <SolidColorBrush x:Key="WorkbenchLine" Color="#CBD8D6" />
+          <SolidColorBrush x:Key="WorkbenchInk" Color="#182E32" />
+          <SolidColorBrush x:Key="WorkbenchMuted" Color="#384F53" />
+          <SolidColorBrush x:Key="WorkbenchAccent" Color="#005440" />
+          <SolidColorBrush x:Key="WorkbenchError" Color="#8F1D2C" />
+          <SolidColorBrush x:Key="WorkbenchControlBorder" Color="#6C8284" />
+          <SolidColorBrush x:Key="WorkbenchFocus" Color="#005440" />
+          <SolidColorBrush x:Key="WorkbenchSelection" Color="#D9EDE7" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="WorkbenchPaper" Color="#1B2A2D" />
+          <SolidColorBrush x:Key="WorkbenchDesk" Color="#142124" />
+          <SolidColorBrush x:Key="WorkbenchLine" Color="#40575C" />
+          <SolidColorBrush x:Key="WorkbenchInk" Color="#EDF6F5" />
+          <SolidColorBrush x:Key="WorkbenchMuted" Color="#C4D6D5" />
+          <SolidColorBrush x:Key="WorkbenchAccent" Color="#77DEC6" />
+          <SolidColorBrush x:Key="WorkbenchError" Color="#FFADAF" />
+          <SolidColorBrush x:Key="WorkbenchSelection" Color="#23393A" />
+          <SolidColorBrush x:Key="WorkbenchControlBorder" Color="#8DA9AA" />
+          <SolidColorBrush x:Key="WorkbenchFocus" Color="#A8F1DF" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <Fluent2Theme>
+      <Fluent2Theme.Palettes>
+        <fluent:ColorPaletteResources x:Key="Light" Accent="#005440" />
+        <fluent:ColorPaletteResources x:Key="Dark" Accent="#77DEC6" />
+      </Fluent2Theme.Palettes>
+    </Fluent2Theme>
+    <Style Selector="Window.workbench">
+      <Setter Property="Background" Value="{DynamicResource WorkbenchDesk}" />
+      <Setter Property="Foreground" Value="{DynamicResource WorkbenchInk}" />
+      <Setter Property="FontFamily" Value="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+    <Style Selector="Border.masthead">
+      <Setter Property="Background" Value="#14363B" />
+      <Setter Property="Padding" Value="24,12" />
+    </Style>
+    <Style Selector="Border.toolbar">
+      <Setter Property="Padding" Value="24,9" />
+    </Style>
+    <Style Selector="TextBlock.editor-title">
+      <Setter Property="Margin" Value="24,20,24,12" />
+    </Style>
+    <Style Selector="StackPanel.form-fields">
+      <Setter Property="Spacing" Value="10" />
+    </Style>
+    <Style Selector="Border.command-footer">
+      <Setter Property="Padding" Value="24,12" />
+    </Style>
+    <Style Selector="Border.status-bar">
+      <Setter Property="MinHeight" Value="37" />
+    </Style>
+    <Style Selector="Window.compact Border.masthead">
+      <Setter Property="Padding" Value="24,9" />
+    </Style>
+    <Style Selector="Window.compact Border.toolbar">
+      <Setter Property="Padding" Value="24,6" />
+    </Style>
+    <Style Selector="Window.compact TextBlock.editor-title">
+      <Setter Property="Margin" Value="24,14,24,8" />
+    </Style>
+    <Style Selector="Window.compact StackPanel.form-fields">
+      <Setter Property="Spacing" Value="8" />
+    </Style>
+    <Style Selector="Window.compact Border.command-footer">
+      <Setter Property="Padding" Value="24,9" />
+    </Style>
+    <Style Selector="Window.compact Border.status-bar">
+      <Setter Property="MinHeight" Value="32" />
+    </Style>
+    <Style Selector="Window.small-window Border.toolbar">
+      <Setter Property="Padding" Value="14,6" />
+    </Style>
+    <Style Selector="Border.paper">
+      <Setter Property="Background" Value="{DynamicResource WorkbenchPaper}" />
+    </Style>
+    <Style Selector="Border.rule">
+      <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchLine}" />
+    </Style>
+    <Style Selector="Border.divider">
+      <Setter Property="Background" Value="{DynamicResource WorkbenchLine}" />
+    </Style>
+    <Style Selector="TextBlock.secondary">
+      <Setter Property="Foreground" Value="{DynamicResource WorkbenchMuted}" />
+    </Style>
+    <Style Selector="TextBlock.state">
+      <Setter Property="Foreground" Value="{DynamicResource WorkbenchAccent}" />
+    </Style>
+    <Style Selector="TextBlock.error">
+      <Setter Property="Foreground" Value="{DynamicResource WorkbenchError}" />
+    </Style>
+    <Style Selector="Button.command">
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="Padding" Value="12,7" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Window.workbench :is(TextBox), Window.workbench :is(ComboBox), Window.workbench :is(Button).command">
+      <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorder}" />
+    </Style>
+    <Style Selector="Window.workbench :is(TextBox):focus-within, Window.workbench :is(ComboBox):focus-visible, Window.workbench :is(Button).command:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchFocus}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#005440" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="BorderBrush" Value="#005440" />
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#045744" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#004F42" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="ListBox.ledger">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="ListBox.ledger ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="43" />
+    </Style>
+    <Style Selector="ListBox.ledger ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource WorkbenchSelection}" />
+    </Style>
+  </Application.Styles>
 </Application>

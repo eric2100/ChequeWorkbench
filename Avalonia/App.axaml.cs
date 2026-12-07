@@ -17,8 +17,11 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var directory = desktop.Args is ["--data-directory", var isolated] ? Path.GetFullPath(isolated) :
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChequeWorkbench");
+            var directory = desktop.Args is ["--data-directory", var supplied]
+                ? supplied : Environment.GetEnvironmentVariable("CHEQUEWORKBENCH_DATA_DIRECTORY");
+            directory = string.IsNullOrWhiteSpace(directory)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChequeWorkbench")
+                : Path.GetFullPath(directory);
             desktop.MainWindow = new WorkbenchWindow(directory);
         }
 
