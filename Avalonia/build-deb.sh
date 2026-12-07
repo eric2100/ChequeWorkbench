@@ -29,6 +29,7 @@ install -m 0644 "$source_dir/README.md" "$docs/README.md"
 cp -r "$release/licenses" "$docs/"
 install -D -m 0644 "$release/template-example.lrf" "$package/usr/share/chequeworkbench/template-example.lrf"
 install -D -m 0755 "$source_dir/packaging/deb/chequeworkbench.sh" "$package/usr/bin/chequeworkbench"
+install -m 0755 "$source_dir/packaging/deb/install-update.sh" "$app/install-update"
 install -D -m 0644 "$source_dir/packaging/deb/chequeworkbench.desktop" "$package/usr/share/applications/chequeworkbench.desktop"
 
 icon="$package/usr/share/icons/hicolor/256x256/apps/chequeworkbench.png"
@@ -50,7 +51,7 @@ Maintainer: ChequeWorkbench contributors <11786712+eric2100@users.noreply.github
 Section: office
 Priority: optional
 Installed-Size: $installed_size
-Depends: ca-certificates, tzdata, libc6, libgcc-s1, libstdc++6, libicu74, libssl3t64, libgssapi-krb5-2, zlib1g, libx11-6, libice6, libsm6, libfontconfig1, libgl1, libgtk2.0-0t64, libcups2t64, libsqlite3-0, fonts-noto-cjk, fonts-noto-core, xdg-utils
+Depends: ca-certificates, tzdata, libc6, libgcc-s1, libstdc++6, libicu74, libssl3t64, libgssapi-krb5-2, zlib1g, libx11-6, libice6, libsm6, libfontconfig1, libgl1, libgtk2.0-0t64, libcups2t64, libsqlite3-0, fonts-noto-cjk, fonts-noto-core, xdg-utils, pkexec
 Recommends: cups
 Homepage: https://github.com/eric2100/ChequeWorkbench
 Description: Traditional Chinese cheque printing

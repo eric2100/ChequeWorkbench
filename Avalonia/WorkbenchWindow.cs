@@ -654,14 +654,15 @@ internal sealed partial class WorkbenchWindow : Window
             Classes = { "paper", "rule" }, Padding = new Thickness(12),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = notes
         });
-        var downloadInApp = OperatingSystem.IsWindows();
-        if (downloadInApp) details.Children.Add(new HyperlinkButton
+        if (release.CanInstall) details.Children.Add(new HyperlinkButton
         {
             Content = "GitHub 發布頁面", NavigateUri = new Uri(ReleaseUrl(release)),
             MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
         });
-        return downloadInApp
-            ? Ask("有新版本", $"要下載並安裝 {release.Tag} 嗎？", "下載並安裝", "稍後", details: details)
+        return release.CanInstall
+            ? Ask("有新版本", release.Distribution == AppUpdate.Distribution.UbuntuDeb
+                ? $"要下載並安裝 {release.Tag} 嗎？安裝時請依 Ubuntu 的提示授權。"
+                : $"要下載並安裝 {release.Tag} 嗎？", "下載並安裝", "稍後", details: details)
             : Ask("有新版本", $"{release.Tag} 已提供 Ubuntu 版。", "開啟下載頁面", "稍後", details: details);
     }
 
@@ -692,17 +693,32 @@ internal sealed partial class WorkbenchWindow : Window
             if (manual) Status("目前沒有新版可下載。");
             return;
         }
-        var downloadInApp = OperatingSystem.IsWindows();
-        if (downloadInApp && !await CanDiscard()) return;
         if (!await ConfirmUpdate(release)) return;
-        if (!downloadInApp)
+        if (!release.CanInstall)
         {
             OpenWebsite(ReleaseUrl(release));
             Status("已開啟 GitHub 下載頁面。");
             return;
         }
+        if (!await CanDiscard()) return;
         Status("正在下載更新…");
-        try { await AppUpdate.Install(release, ShowDownloadProgress); }
+        try
+        {
+            if (!await AppUpdate.Install(release, ShowDownloadProgress, message => Status(message)))
+            {
+                Status("已取消安裝更新。");
+                return;
+            }
+            if (release.Distribution == AppUpdate.Distribution.UbuntuDeb)
+            {
+                try { AppUpdate.RestartDebian(); }
+                catch (Exception error)
+                {
+                    await Ask("更新已安裝", $"{release.Tag} 已安裝。請從應用程式選單重新開啟「支票套印」。", "關閉程式");
+                    Trace.TraceWarning(error.ToString());
+                }
+            }
+        }
         finally { downloadProgress.IsVisible = false; }
         closing = true;
         Close();

@@ -31,7 +31,11 @@ jobs:
           echo "LAZARUS_DIR=$RUNNER_TEMP/lazarus" >> "$GITHUB_ENV"
 
       - name: Package Ubuntu x64
-        run: bash Avalonia/build-ubuntu.sh "$RUNNER_TEMP/cheque-ubuntu"
+        run: |
+          output="$RUNNER_TEMP/cheque-ubuntu"
+          bash Avalonia/build-ubuntu.sh "$output"
+          version="$(dotnet msbuild Avalonia/ChequeWorkbench.Avalonia.csproj -getProperty:Version)"
+          bash Avalonia/build-deb.sh "$output/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz" "$version" "$output"
 
       - name: Verify Linux UI and report bridge
         run: xvfb-run -a dotnet run --project Avalonia.Tests -c Release
@@ -42,5 +46,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ChequeWorkbench-Avalonia-ubuntu-x64
-          path: ${{ runner.temp }}/cheque-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz
+          path: |
+            ${{ runner.temp }}/cheque-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz
+            ${{ runner.temp }}/cheque-ubuntu/chequeworkbench_*_amd64.deb
           if-no-files-found: error

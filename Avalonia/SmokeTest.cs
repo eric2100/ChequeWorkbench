@@ -56,10 +56,11 @@ internal static class SmokeTest
             }
 
             const string digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-            var json = $$"""{"tag_name":"v99.2.0","assets":[{"name":"{{AppUpdate.AssetName}}","size":3,"digest":"{{digest}}"}]}""";
+            var asset = AppUpdate.AssetFor(AppUpdate.Platform, "99.2.0");
+            var json = $$"""{"tag_name":"v99.2.0","assets":[{"name":"{{asset}}","size":3,"digest":"{{digest}}"}]}""";
             Require(AppUpdate.ReadRelease(json)?.Tag == "v99.2.0"
                 && AppUpdate.ReadRelease(json.Replace("v99.2.0", "v1.0.0")) is null
-                && AppUpdate.ReadRelease(json.Replace(AppUpdate.AssetName, "ChequeWorkbench-zh-TW.exe")) is null
+                && AppUpdate.ReadRelease(json.Replace(asset, "ChequeWorkbench-zh-TW.exe")) is null
                 && AppUpdate.ReadRelease(json.Replace(digest, "invalid")) is null, "更新條件檢查失敗。");
             await File.WriteAllTextAsync(result, "PASS");
             return 0;

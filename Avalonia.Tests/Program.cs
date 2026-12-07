@@ -265,10 +265,28 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
 
     const string digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     var body = "## 調整項目\n" + string.Join('\n', Enumerable.Repeat("- 保留原有版型", 32));
-    var assets = new[] { new { name = AppUpdate.AssetName, size = 3, digest } };
-    var release = AppUpdate.ReadRelease(JsonSerializer.Serialize(new { tag_name = "v99.2.0", body, assets }));
-    var empty = AppUpdate.ReadRelease(JsonSerializer.Serialize(new { tag_name = "v99.2.0", assets }));
-    Require(window, release?.Notes == body && empty?.Notes == "");
+    var assetNames = new Dictionary<AppUpdate.Distribution, string>
+    {
+        [AppUpdate.Distribution.Windows] = "ChequeWorkbench-Avalonia-win-x64.exe",
+        [AppUpdate.Distribution.UbuntuPortable] = "ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz",
+        [AppUpdate.Distribution.UbuntuDeb] = "chequeworkbench_99.2.0_amd64.deb"
+    };
+    var assets = assetNames.Values.Select(name => new { name, size = 3, digest }).ToList();
+    assets.Insert(0, new { name = "chequeworkbench_99.1.0_amd64.deb", size = 3, digest });
+    var json = JsonSerializer.Serialize(new { tag_name = "v99.2.0", body, assets });
+    foreach (var (distribution, name) in assetNames)
+    {
+        var selected = AppUpdate.ReadRelease(json, distribution);
+        Require(window, selected?.Asset == name && selected.PackageVersion == "99.2.0");
+    }
+    var deb = AppUpdate.Distribution.UbuntuDeb;
+    var debName = assetNames[deb];
+    Require(window, AppUpdate.ReadRelease(json.Replace(debName, "chequeworkbench_99.2.0_arm64.deb"), deb) is null);
+    Require(window, AppUpdate.ReadRelease(json.Replace(digest, "invalid"), deb) is null);
+    var release = AppUpdate.ReadRelease(json, deb);
+    var empty = AppUpdate.ReadRelease(JsonSerializer.Serialize(new { tag_name = "v99.2.0", assets }),
+        AppUpdate.Distribution.UbuntuPortable);
+    Require(window, release?.Notes == body && release.CanInstall && empty is { CanInstall: false, Notes: "" });
     foreach (var (update, expected) in new[] { (release!, "• 保留原有版型"), (empty!, "這個版本沒有提供更新說明。") })
     {
         var result = window.ConfirmUpdate(update);
@@ -280,10 +298,12 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
             && notes.Bounds.Height <= 224);
         if (update.Notes.Length > 0)
             Require(prompt, notes.Extent.Height > notes.Viewport.Height);
-        Require(prompt, OperatingSystem.IsLinux()
-            ? Controls<Button>(prompt).Any(button => button.Content is "開啟下載頁面")
-            : Controls<HyperlinkButton>(prompt).Any(link => link.NavigateUri?.AbsoluteUri
-                == "https://github.com/eric2100/ChequeWorkbench/releases/tag/v99.2.0"));
+        Require(prompt, update.CanInstall
+            ? Controls<Button>(prompt).Any(button => button.Content is "下載並安裝")
+                && HasText(prompt, "要下載並安裝 v99.2.0 嗎？安裝時請依 Ubuntu 的提示授權。")
+                && Controls<HyperlinkButton>(prompt).Any(link => link.NavigateUri?.AbsoluteUri
+                    == "https://github.com/eric2100/ChequeWorkbench/releases/tag/v99.2.0")
+            : Controls<Button>(prompt).Any(button => button.Content is "開啟下載頁面"));
         Controls<Button>(prompt).Single(button => button.Content is "稍後").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(window, !await result);
     }
