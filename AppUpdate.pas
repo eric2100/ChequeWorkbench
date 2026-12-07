@@ -255,7 +255,11 @@ begin
     'try {'+LineEnding+
     '  Wait-Process -Id '+IntToStr(GetCurrentProcessId)+' -Timeout 60 -ErrorAction SilentlyContinue'+LineEnding+
     '  if (Get-Process -Id '+IntToStr(GetCurrentProcessId)+' -ErrorAction SilentlyContinue) { throw ''Process still running'' }'+LineEnding+
-    '  if ((Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash -ne '+PSLiteral(Digest)+') { throw ''Hash mismatch'' }'+LineEnding+
+    '  $algorithm = [Security.Cryptography.SHA256]::Create()'+LineEnding+
+    '  $stream = [IO.File]::OpenRead($stage)'+LineEnding+
+    '  try { $hash = [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace(''-'','''') }'+LineEnding+
+    '  finally { $stream.Dispose(); $algorithm.Dispose() }'+LineEnding+
+    '  if ($hash -ne '+PSLiteral(Digest)+') { throw ''Hash mismatch'' }'+LineEnding+
     '  [IO.File]::Replace($stage,$target,$backup)'+LineEnding+
     '  $app = Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target)) -PassThru'+LineEnding+
     '  if ($app.WaitForExit(2000)) { throw ''Updated process exited on startup'' }'+LineEnding+
@@ -266,7 +270,8 @@ begin
     '    Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))'+LineEnding+
     '  }'+LineEnding+
     '  Add-Type -AssemblyName System.Windows.Forms'+LineEnding+
-    '  [Windows.Forms.MessageBox]::Show(''Update failed. The previous version was kept.'',''Cheque Workbench'') | Out-Null'+LineEnding+
+    '  [Windows.Forms.MessageBox]::Show('+PSLiteral('更新失敗，已保留原本的版本。')+','+
+      PSLiteral('支票套印')+') | Out-Null'+LineEnding+
     '} finally { Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue }');
   SetString(Bytes,PAnsiChar(PWideChar(Script)),Length(Script)*SizeOf(WideChar));
   Runner := TProcess.Create(nil);
