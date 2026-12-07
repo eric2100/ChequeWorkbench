@@ -7,9 +7,9 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Microsoft.Data.Sqlite;
@@ -24,8 +24,8 @@ internal sealed partial class WorkbenchWindow
     private readonly Border paneDivider = new() { Classes = { "divider" } };
     private readonly Border compactNavigation = new() { IsVisible = false, Classes = { "paper", "rule" } };
     private readonly Border toolbar = new() { Classes = { "paper", "rule", "toolbar" } };
-    private readonly RadioButton editorTab = new() { Content = "填寫支票", IsChecked = true, GroupName = "Workspace" };
-    private readonly RadioButton archiveTab = new() { Content = "支票紀錄", GroupName = "Workspace" };
+    private readonly RadioButton editorTab = new() { Content = KeyboardShortcuts.Label("填寫支票", '1'), IsChecked = true, GroupName = "Workspace" };
+    private readonly RadioButton archiveTab = new() { Content = KeyboardShortcuts.Label("支票紀錄", '2'), GroupName = "Workspace" };
     private readonly TextBlock recordCount = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock emptyTitle = Heading("尚無支票紀錄", 17);
     private readonly TextBlock emptyHint = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
@@ -57,6 +57,19 @@ internal sealed partial class WorkbenchWindow
 
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
         editorTab.MinHeight = archiveTab.MinHeight = 44;
+        AutomationProperties.SetName(editorTab, "填寫支票");
+        AutomationProperties.SetName(archiveTab, "支票紀錄");
+        shortcuts.Add("Alt+D1", "填寫支票", FocusEditor, editorTab, display: "Alt+1", letter: '1');
+        shortcuts.Add("Alt+D2", "支票紀錄", FocusSearch, archiveTab, display: "Alt+2", letter: '2');
+        shortcuts.Add("F6", "在填寫與查詢之間切換", () =>
+        {
+            if (archivePane.IsKeyboardFocusWithin || archiveTab.IsFocused) FocusEditor();
+            else FocusSearch();
+        });
+        shortcuts.Add(AmountShortcut, "重算中文金額", () => _ = Run(RecalculateAmount),
+            available: () => whole is not null, letter: 'R');
+        shortcuts.Add(WholeShortcut, "切換加上「整」", () => whole!.IsChecked = whole.IsChecked != true,
+            available: () => whole is not null, letter: 'W');
         tabs.Children.Add(editorTab);
         tabs.Children.Add(archiveTab);
         compactNavigation.Padding = new Thickness(24, 0);
@@ -80,7 +93,6 @@ internal sealed partial class WorkbenchWindow
         Content = shell;
 
         SizeChanged += (_, e) => ArrangeWorkspace(e.NewSize.Width);
-        AddHandler(KeyDownEvent, HandleShortcuts, RoutingStrategies.Tunnel);
         ArrangeWorkspace(Width);
     }
 
@@ -90,37 +102,36 @@ internal sealed partial class WorkbenchWindow
         templates.MaxWidth = 230;
         templates.MinHeight = 44;
         AutomationProperties.SetName(templates, "銀行版型");
+        shortcuts.Add("Alt+B", "選擇銀行版型", () =>
+        {
+            templates.Focus();
+            templates.IsDropDownOpen = true;
+        }, templates, letter: 'B');
 
         var templateMenu = new MenuFlyout();
-        templateMenu.Items.Add(MenuAction("匯入版型…", Import));
-        templateMenu.Items.Add(MenuAction("複製目前的版型…", Copy));
-        templateMenu.Items.Add(MenuAction("調整套印版型…", Design));
-        var manage = FlyoutCommand("管理版型", templateMenu);
+        templateMenu.Items.Add(MenuAction("匯入版型…", "Ctrl+I", 'I', Import));
+        templateMenu.Items.Add(MenuAction("複製目前的版型…", "Ctrl+Shift+D", 'C', Copy));
+        templateMenu.Items.Add(MenuAction("調整套印版型…", "Ctrl+Shift+E", 'L', Design));
+        var manage = FlyoutCommand("管理版型", "Alt+M", 'M', templateMenu);
 
         var helpMenu = new MenuFlyout();
-        helpMenu.Items.Add(MenuAction("檢查更新", () => CheckUpdate(true)));
-        helpMenu.Items.Add(MenuAction("鍵盤快捷鍵", async () =>
-        {
-            await Ask("鍵盤快捷鍵", "Ctrl+N　新增支票\nCtrl+S　儲存紀錄\nCtrl+F　搜尋紀錄\nF6　在填寫與查詢之間切換\nTab　移到下一個欄位或按鈕\nShift+Tab　移到上一個欄位或按鈕", "關閉");
-        }));
-        helpMenu.Items.Add(MenuAction("開啟專案網站", () => { LaunchRepository(); return Task.CompletedTask; }));
-        helpMenu.Items.Add(MenuAction("關於支票套印", async () =>
+        helpMenu.Items.Add(MenuAction("檢查更新", "Ctrl+Shift+U", 'U', () => CheckUpdate(true)));
+        helpMenu.Items.Add(MenuAction("鍵盤快捷鍵", "F1", 'J', () => ShowShortcutHelp(this, shortcuts)));
+        helpMenu.Items.Add(MenuAction("開啟專案網站", "Ctrl+Shift+G", 'G', () => { LaunchRepository(); return Task.CompletedTask; }));
+        helpMenu.Items.Add(MenuAction("關於支票套印", "Alt+A", 'A', async () =>
         {
             var platform = OperatingSystem.IsLinux() ? "Ubuntu x64" : "Windows x64";
-            await Ask("關於支票套印", $"版本 {AppUpdate.Version}　•　{platform}", "關閉", details: new HyperlinkButton
-            {
-                Content = "GitHub 專案", NavigateUri = new Uri(Repository),
-                MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
-            });
+            await Ask("關於支票套印", $"版本 {AppUpdate.Version}　•　{platform}", "關閉",
+                details: DialogLink("GitHub 專案", Repository));
         }));
-        var help = FlyoutCommand("說明", helpMenu);
+        var help = FlyoutCommand("說明", "Alt+H", 'H', helpMenu);
 
         var toolbar = new DockPanel { LastChildFill = false };
         DockPanel.SetDock(help, Dock.Right);
         toolbar.Children.Add(help);
         toolbar.Children.Add(new TextBlock
         {
-            Text = "銀行版型",
+            Text = KeyboardShortcuts.Label("銀行版型", 'B'),
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 12, 0)
@@ -142,10 +153,10 @@ internal sealed partial class WorkbenchWindow
         actions.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8,
-            Children = { Command("新增支票", "＋", New), Command("儲存紀錄", "✓", Save) }
+            Children = { Command("新增支票", "＋", "Ctrl+N", 'N', New), Command("儲存紀錄", "✓", "Ctrl+S", 'S', Save) }
         });
-        var direct = Command("直接列印", null, DirectPrint);
-        var preview = Command("預覽與列印", "⎙", ShowPrintPreview);
+        var direct = Command("直接列印", null, "Ctrl+Shift+P", 'D', DirectPrint);
+        var preview = Command("預覽與列印", "⎙", "Ctrl+P", 'P', ShowPrintPreview);
         preview.Classes.Add("primary");
         actions.Children.Add(new StackPanel
         {
@@ -184,8 +195,9 @@ internal sealed partial class WorkbenchWindow
         search.VerticalContentAlignment = VerticalAlignment.Center;
         search.PlaceholderText = "輸入抬頭、備註、日期或銀行版型";
         AutomationProperties.SetName(search, "搜尋支票紀錄");
+        shortcuts.Add("Ctrl+F", "跳到搜尋欄", FocusSearch, search, letter: 'F');
         var searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
-        var searchButton = Command("搜尋", "⌕", Find);
+        var searchButton = Command("搜尋", "⌕", "Ctrl+Shift+F", 'Q', Find);
         searchButton.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(searchButton, Dock.Right);
         searchBar.Children.Add(searchButton);
@@ -193,7 +205,7 @@ internal sealed partial class WorkbenchWindow
         DockPanel.SetDock(searchBar, Dock.Top);
         archive.Children.Add(searchBar);
 
-        openRecord = Command("開啟這筆紀錄", "↗", Open);
+        openRecord = Command("開啟這筆紀錄", "↗", "Ctrl+O", 'O', Open, () => history.SelectedItem is Cheque);
         openRecord.IsEnabled = false;
         openRecord.HorizontalAlignment = HorizontalAlignment.Right;
         openRecord.Margin = new Thickness(0, 12, 0, 0);
@@ -231,7 +243,10 @@ internal sealed partial class WorkbenchWindow
     private Control CreateStatusBar()
     {
         var bar = new DockPanel();
-        errorDetails = Command("錯誤詳細資料", null, ShowErrorDetails);
+        var singleKey = shortcuts.CreateSingleKeyButton();
+        DockPanel.SetDock(singleKey, Dock.Right);
+        bar.Children.Add(singleKey);
+        errorDetails = Command("錯誤詳細資料", null, "Alt+E", 'E', ShowErrorDetails, () => diagnostic is not null);
         errorDetails.IsVisible = false;
         errorDetails.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(errorDetails, Dock.Right);
@@ -275,34 +290,6 @@ internal sealed partial class WorkbenchWindow
         if (percent == 100) Status("下載完成，正在檢查檔案…");
     }
 
-    private async void HandleShortcuts(object? sender, KeyEventArgs e)
-    {
-        if (e.Handled || busy) return;
-        if (e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.None)
-        {
-            e.Handled = true;
-            if (archivePane.IsKeyboardFocusWithin || archiveTab.IsFocused) FocusEditor();
-            else FocusSearch();
-            return;
-        }
-        if (e.KeyModifiers != KeyModifiers.Control) return;
-        switch (e.Key)
-        {
-            case Key.N:
-                e.Handled = true;
-                await Run(New);
-                break;
-            case Key.S:
-                e.Handled = true;
-                await Run(Save);
-                break;
-            case Key.F:
-                e.Handled = true;
-                FocusSearch();
-                break;
-        }
-    }
-
     private void FocusEditor()
     {
         editorTab.IsChecked = true;
@@ -321,7 +308,8 @@ internal sealed partial class WorkbenchWindow
         var compact = width < 940;
         Classes.Set("compact", compact);
         Classes.Set("small-window", width < 560);
-        templates.MaxWidth = width < 560 ? 150 : 230;
+        templates.MinWidth = width < 560 ? 96 : 138;
+        templates.MaxWidth = width < 560 ? 122 : 230;
         compactNavigation.IsVisible = compact;
         paneDivider.IsVisible = !compact;
         workspace.ColumnDefinitions[1].Width = new GridLength(compact ? 0 : 1);
@@ -442,11 +430,19 @@ internal sealed partial class WorkbenchWindow
         };
     }
 
-    private Button Command(string label, string? symbol, Func<Task> action)
+    private Button Command(string label, string? symbol, char letter, Func<Task> action)
     {
-        var button = new Button { Content = symbol is null ? label : CommandLabel(label, symbol), Classes = { "command" } };
+        var text = KeyboardShortcuts.Label(label, letter);
+        var button = new Button { Content = symbol is null ? text : CommandLabel(text, symbol), Classes = { "command" } };
         AutomationProperties.SetName(button, label);
         button.Click += async (_, _) => await Run(action);
+        return button;
+    }
+
+    private Button Command(string label, string? symbol, string keys, char letter, Func<Task> action, Func<bool>? available = null)
+    {
+        var button = Command(label, symbol, letter, action);
+        shortcuts.Add(keys, label, () => _ = Run(action), button, available, letter: letter);
         return button;
     }
 
@@ -465,16 +461,28 @@ internal sealed partial class WorkbenchWindow
         };
     }
 
-    private static Button FlyoutCommand(string label, MenuFlyout flyout)
+    private Button FlyoutCommand(string label, string keys, char letter, MenuFlyout flyout)
     {
-        var button = new Button { Content = label + "  ▾", Classes = { "command" }, Flyout = flyout };
+        var button = new Button { Content = KeyboardShortcuts.Label(label, letter) + "  ▾", Classes = { "command" }, Flyout = flyout };
         AutomationProperties.SetName(button, label);
+        shortcuts.Add(keys, label, () =>
+        {
+            if (flyout.IsOpen) flyout.Hide();
+            else flyout.ShowAt(button);
+        }, button, letter: letter);
         return button;
     }
 
-    private MenuItem MenuAction(string label, Func<Task> action)
+    private MenuItem MenuAction(string label, string keys, char letter, Func<Task> action)
     {
-        var item = new MenuItem { Header = label };
+        var gesture = KeyGesture.Parse(keys);
+        var item = new MenuItem { Header = KeyboardShortcuts.Label(label, letter), InputGesture = gesture, HotKey = gesture };
+        AutomationProperties.SetName(item, label);
+        shortcuts.Add(keys, label, () =>
+        {
+            if (item.Parent is MenuFlyoutPresenter menu) menu.Close();
+            _ = Run(action);
+        }, item, letter: letter);
         item.Click += async (_, _) => await Run(action);
         return item;
     }

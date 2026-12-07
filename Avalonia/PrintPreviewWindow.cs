@@ -131,7 +131,12 @@ internal sealed class PrintPreviewWindow : Window
         var shell = new DockPanel();
         DockTop(shell, new Border { Child = titleRow, Classes = { "masthead" } });
         DockTop(shell, CreateToolbar());
+        var shortcuts = new KeyboardShortcuts(this, () => !printing);
         var footer = new DockPanel();
+        var singleKey = shortcuts.CreateSingleKeyButton();
+        DockPanel.SetDock(singleKey, Dock.Left);
+        singleKey.Margin = new Thickness(0, 0, 12, 0);
+        footer.Children.Add(singleKey);
         DockPanel.SetDock(scale, Dock.Right);
         footer.Children.Add(scale);
         footer.Children.Add(feedback);
@@ -171,14 +176,29 @@ internal sealed class PrintPreviewWindow : Window
         Closing += (_, args) => args.Cancel = printing;
         Deactivated += (_, _) => EndPan();
         Closed += (_, _) => handCursor.Dispose();
-        KeyDown += (_, e) =>
+        shortcuts.Add("Ctrl+P", "選擇印表機並列印", () => _ = Print(), print, letter: 'P');
+        shortcuts.Add("Escape", "關閉預覽", Close, close, () => !zoom.IsDropDownOpen, display: "Esc", letter: 'C');
+        shortcuts.Add("Alt+H", "切換手掌工具", () =>
         {
-            if (!printing && !zoom.IsDropDownOpen && e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                Close();
-            }
-        };
+            hand.IsChecked = hand.IsChecked != true;
+            if (hand.IsChecked == true) viewport.Focus();
+        }, hand, letter: 'H');
+        KeyboardShortcuts.SetHint(hand, "Alt+H", "按住滑鼠左鍵拖曳紙張", 'H');
+        shortcuts.Add("Alt+T", "切換套印內容", () => details.IsChecked = details.IsChecked != true, details, letter: 'T');
+        shortcuts.Add("Alt+Z", "開啟縮放選單", () =>
+        {
+            zoom.Focus();
+            zoom.IsDropDownOpen = true;
+        }, zoom, letter: 'Z');
+        KeyboardShortcuts.SetHint(zoom, "Alt+Z", "Ctrl+= 放大、Ctrl+- 縮小、Ctrl+0 符合視窗", 'Z');
+        shortcuts.Add("Ctrl+OemPlus", "放大預覽", () => StepZoom(true), display: "Ctrl+=", letter: 'A',
+            alternatives: ["Ctrl+Shift+OemPlus", "Ctrl+Add"]);
+        shortcuts.Add("Ctrl+OemMinus", "縮小預覽", () => StepZoom(false), display: "Ctrl+-", letter: 'S',
+            alternatives: ["Ctrl+Subtract"]);
+        shortcuts.Add("Ctrl+D0", "符合視窗", () => SelectZoom(0), display: "Ctrl+0", letter: '0', alternatives: ["Ctrl+NumPad0"]);
+        shortcuts.Add("Ctrl+D1", "原尺寸（100%）", () => SelectZoom(Array.IndexOf(ZoomFactors, 1d)),
+            display: "Ctrl+1", letter: '1', alternatives: ["Ctrl+NumPad1"]);
+        shortcuts.Add("F1", "鍵盤快捷鍵", () => _ = WorkbenchWindow.ShowShortcutHelp(this, shortcuts), letter: 'J');
     }
 
     private static void DockTop(DockPanel panel, Control child)
@@ -189,10 +209,10 @@ internal sealed class PrintPreviewWindow : Window
 
     private Control CreateToolbar()
     {
-        SetCommandLabel(hand, "手掌工具", "✋︎");
-        SetCommandLabel(details, "套印內容", "≡");
-        SetCommandLabel(print, "選擇印表機並列印", "⎙");
-        SetCommandLabel(close, "關閉預覽", "×");
+        SetCommandLabel(hand, "手掌工具", "✋︎", 'H');
+        SetCommandLabel(details, "套印內容", "≡", 'T');
+        SetCommandLabel(print, "選擇印表機並列印", "⎙", 'P');
+        SetCommandLabel(close, "關閉預覽", "×", 'C');
         foreach (var control in new TemplatedControl[] { zoom, hand, details, print, close })
         {
             control.Height = 44;
@@ -208,9 +228,9 @@ internal sealed class PrintPreviewWindow : Window
         };
     }
 
-    private static void SetCommandLabel(ContentControl control, string label, string symbol)
+    private static void SetCommandLabel(ContentControl control, string label, string symbol, char letter)
     {
-        control.Content = WorkbenchWindow.CommandLabel(label, symbol);
+        control.Content = WorkbenchWindow.CommandLabel(KeyboardShortcuts.Label(label, letter), symbol);
         AutomationProperties.SetName(control, label);
     }
 
@@ -259,11 +279,22 @@ internal sealed class PrintPreviewWindow : Window
     private void ZoomWithWheel(object? sender, PointerWheelEventArgs e)
     {
         if ((e.KeyModifiers & KeyModifiers.Control) == 0 || e.Delta.Y == 0) return;
-        var next = e.Delta.Y > 0
+        StepZoom(e.Delta.Y > 0);
+        e.Handled = true;
+    }
+
+    private void StepZoom(bool enlarge)
+    {
+        var next = enlarge
             ? Array.FindIndex(ZoomFactors, factor => factor > zoomFactor + .001)
             : Array.FindLastIndex(ZoomFactors, factor => factor > 0 && factor < zoomFactor - .001);
-        if (next > 0) zoom.SelectedIndex = next;
-        e.Handled = true;
+        if (next > 0) SelectZoom(next);
+    }
+
+    private void SelectZoom(int index)
+    {
+        if (compact) details.IsChecked = false;
+        zoom.SelectedIndex = index;
     }
 
     private Control CreateDetails()

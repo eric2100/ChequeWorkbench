@@ -23,10 +23,10 @@
 
 ### 安裝包
 
-從 GitHub Releases 下載 `chequeworkbench_<版本>_amd64.deb`，可用 Ubuntu 的套件安裝程式開啟，或在下載目錄執行（以下以 1.3.4 為例）：
+從 GitHub Releases 下載 `chequeworkbench_<版本>_amd64.deb`，可用 Ubuntu 的套件安裝程式開啟，或在下載目錄執行（以下以 1.3.7 為例）：
 
 ```bash
-sudo apt install ./chequeworkbench_1.3.4_amd64.deb
+sudo apt install ./chequeworkbench_1.3.7_amd64.deb
 ```
 
 安裝後可從應用程式選單開啟「支票套印」，也可在終端機執行 `chequeworkbench`。預設把紀錄與版型放在 `~/.local/share/ChequeWorkbench`。如果有設定 `XDG_DATA_HOME`，則使用該目錄下的 `ChequeWorkbench`。要沿用 Windows 或免安裝版的資料，可先關閉程式，再把舊 `data` 資料夾裡的檔案和子資料夾複製到這個位置。重新安裝或移除套件時，個人資料留在原處。
@@ -66,7 +66,15 @@ Windows 和 Ubuntu 免安裝版把 `cheques.sqlite3`、`cheque.lrf` 和 `templat
 
 ## 鍵盤與螢幕閱讀器
 
-Tab 和 Shift+Tab 可在欄位與按鈕間移動。Ctrl+N 新增支票，Ctrl+S 儲存，Ctrl+F 跳到搜尋欄，F6 在支票和紀錄之間切換。預覽的「套印內容」提供可選取的文字，按 Esc 可關閉預覽。詳見[無障礙檢查紀錄](ACCESSIBILITY.md)。
+在主畫面或列印預覽按 F1，可查看該視窗的快捷鍵。把滑鼠移到按鈕上也會顯示對應按鍵。Tab 和 Shift+Tab 可在欄位與按鈕間移動。
+
+按鈕上的 `(&P)` 等標記表示可按 Alt 加上括號內的代號。遠端操作時若組合鍵沒有傳到程式，可點視窗底部的「單鍵操作 (&K)」，再輸入代號。例如輸入 P，在主畫面會開啟預覽，在預覽內會開啟印表機選擇。完成後會回到原本的視窗。
+
+- 主畫面可按 Ctrl+P 開啟預覽，Ctrl+Shift+P 直接列印，Ctrl+N 新增支票，Ctrl+S 儲存，Ctrl+F 跳到搜尋欄，F6 在填寫和紀錄之間切換。焦點在日期欄位時，Ctrl+↓ 可開啟月曆。
+- 列印預覽可按 Ctrl+P 選擇印表機並列印，Ctrl+= 放大、Ctrl+- 縮小、Ctrl+0 符合視窗、Ctrl+1 回到 100%。Alt+H 切換手掌工具，Alt+T 切換可選取的套印內容，Esc 關閉預覽。焦點在紙張預覽時，可用方向鍵捲動。
+- 確認視窗可按 Alt+Y 確認或按 Esc 返回。有預設按鈕時，也可按 Enter。
+
+詳見[無障礙檢查紀錄](ACCESSIBILITY.md)。
 
 ## 建置與驗證
 
@@ -89,7 +97,7 @@ Ubuntu 壓縮檔預設輸出到 `Avalonia/bin/publish-ubuntu`。
 也可用已建好的 Ubuntu 壓縮檔產生 `.deb`。先安裝 `python3-pil`，再從專案根目錄執行：
 
 ```bash
-bash Avalonia/build-deb.sh Avalonia/bin/publish-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz 1.3.4
+bash Avalonia/build-deb.sh Avalonia/bin/publish-ubuntu/ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz 1.3.7
 ```
 
 先以原版 `--smoke-test <舊版測試輸出目錄>` 產生 SQLite 和 .lrf 測試資料，再執行 Avalonia 版 `--smoke-test <新版測試輸出目錄> <舊版測試輸出目錄>`。結果寫入新版目錄的 `result.txt`。裝有 Microsoft Print to PDF 時也會產出 PDF。

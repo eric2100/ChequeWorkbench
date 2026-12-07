@@ -35,6 +35,9 @@ internal sealed partial class WorkbenchWindow : Window
     private readonly TextBox search = new();
     private readonly ListBox history = new();
     private readonly DockPanel shell = new();
+    private readonly KeyboardShortcuts shortcuts;
+    private const string AmountShortcut = "Ctrl+R";
+    private const string WholeShortcut = "Alt+W";
     private const string AmountHelp = "請輸入半形整數，金額上限為 9,999,999,999 元。";
     private TextBox? amount;
     private TextBlock? amountError;
@@ -61,6 +64,7 @@ internal sealed partial class WorkbenchWindow : Window
         Classes.Add("workbench");
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
+        shortcuts = new KeyboardShortcuts(this, () => !busy && !closing);
         ComposeWorkspace();
 
         templates.SelectionChanged += async (_, _) => { if (!loading) await Run(ChangeTemplate); };
@@ -238,7 +242,7 @@ internal sealed partial class WorkbenchWindow : Window
             words = null;
             var hasConversion = definitions.Any(d => d.Kind == FieldKind.Amount)
                 && definitions.Any(d => d.Kind == FieldKind.Words);
-            whole = hasConversion ? new CheckBox { Content = "加上「整」", IsChecked = entry.Whole } : null;
+            whole = hasConversion ? new CheckBox { Content = KeyboardShortcuts.Label("加上「整」", 'W'), IsChecked = entry.Whole } : null;
             foreach (var group in definitions.OrderBy(d => d.Kind).GroupBy(d => d.Kind switch
             {
                 <= FieldKind.Words => "支票",
@@ -270,6 +274,7 @@ internal sealed partial class WorkbenchWindow : Window
                             MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch
                         };
                         day.SelectedDateChanged += (_, _) => { if (!loading) TrackChanges(); };
+                        KeyboardShortcuts.SetHint(day, "Ctrl+↓", "開啟月曆");
                         control = day;
                     }
                     else
@@ -329,13 +334,10 @@ internal sealed partial class WorkbenchWindow : Window
                     if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
                         var convert = new DockPanel();
-                        var convertButton = Command("重算中文金額", "↻", () =>
-                        {
-                            ReadEnteredAmount();
-                            ConvertAmount();
-                            Status("已更新中文金額。");
-                            return Task.CompletedTask;
-                        });
+                        var convertButton = Command("重算中文金額", "↻", 'R', RecalculateAmount);
+                        KeyboardShortcuts.SetHint(convertButton, AmountShortcut, letter: 'R');
+                        AutomationProperties.SetName(wholeOption, "加上「整」");
+                        KeyboardShortcuts.SetHint(wholeOption, WholeShortcut, letter: 'W');
                         convertButton.Margin = new Thickness(8, 0, 0, 0);
                         DockPanel.SetDock(convertButton, Dock.Right);
                         convert.Children.Add(convertButton);
@@ -465,8 +467,17 @@ internal sealed partial class WorkbenchWindow : Window
 
     private Task Find()
     {
+        archiveTab.IsChecked = true;
         RefreshHistory();
         Status("");
+        return Task.CompletedTask;
+    }
+
+    private Task RecalculateAmount()
+    {
+        ReadEnteredAmount();
+        ConvertAmount();
+        Status("已更新中文金額。");
         return Task.CompletedTask;
     }
 
@@ -595,6 +606,16 @@ internal sealed partial class WorkbenchWindow : Window
         Ask("尚未儲存", "變更還沒儲存。要捨棄這些變更嗎？", "捨棄", "繼續編輯");
 
     private Task<bool> Ask(string title, string message, string accept, string? cancel = null,
+        Control? input = null, Control? details = null) => Ask(this, title, message, accept, cancel, input, details);
+
+    internal static Task ShowShortcutHelp(Window owner, KeyboardShortcuts shortcuts) => Ask(owner, "鍵盤快捷鍵",
+        "Tab 可移到下一個欄位或按鈕，Shift+Tab 可往回移動。", "關閉", details: new ScrollViewer
+        {
+            MaxHeight = 320, Focusable = true,
+            Content = new SelectableTextBlock { Text = shortcuts.Help, TextWrapping = TextWrapping.Wrap }
+        });
+
+    private static Task<bool> Ask(Window owner, string title, string message, string accept, string? cancel = null,
         Control? input = null, Control? details = null)
     {
         var dialog = new Window
@@ -607,21 +628,43 @@ internal sealed partial class WorkbenchWindow : Window
         content.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
         if (details is not null) content.Children.Add(details);
         if (input is not null) content.Children.Add(input);
+        var keys = new KeyboardShortcuts(dialog);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         if (cancel is not null)
         {
-            var no = new Button { Content = cancel, IsCancel = true, Classes = { "command" } };
+            var no = new Button { Content = KeyboardShortcuts.Label(cancel, 'X'), IsCancel = true, Classes = { "command" } };
+            AutomationProperties.SetName(no, cancel);
             no.Click += (_, _) => dialog.Close(false);
+            keys.Add("Escape", cancel, () => dialog.Close(false), no, display: "Esc", letter: 'X');
             actions.Children.Add(no);
         }
-        var yes = new Button { Content = accept, IsDefault = cancel is null || input is not null, Classes = { "command" } };
+        var yes = new Button
+        {
+            Content = KeyboardShortcuts.Label(accept, cancel is null ? 'X' : 'Y'),
+            IsDefault = cancel is null || input is not null, Classes = { "command" }
+        };
+        AutomationProperties.SetName(yes, accept);
         if (cancel is null || input is not null || details is not null) yes.Classes.Add("primary");
         yes.Click += (_, _) => dialog.Close(true);
+        if (cancel is null) keys.Add("Escape", accept, () => dialog.Close(true), yes, display: "Esc / Enter", letter: 'X');
+        else keys.Add("Alt+Y", accept, () => dialog.Close(true), yes, display: input is null ? "Alt+Y" : "Alt+Y / Enter", letter: 'Y');
         actions.Children.Add(yes);
         content.Children.Add(actions);
         dialog.Content = content;
         dialog.Opened += (_, _) => (input ?? actions.Children[0]).Focus();
-        return dialog.ShowDialog<bool>(this);
+        return dialog.ShowDialog<bool>(owner);
+    }
+
+    private static HyperlinkButton DialogLink(string label, string address)
+    {
+        var link = new HyperlinkButton
+        {
+            Content = KeyboardShortcuts.Label(label, 'G'), NavigateUri = new Uri(address), HotKey = KeyGesture.Parse("Alt+G"),
+            MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetName(link, label);
+        KeyboardShortcuts.SetHint(link, "Alt+G", letter: 'G');
+        return link;
     }
 
     private static void LaunchRepository() => OpenWebsite(Repository);
@@ -654,11 +697,7 @@ internal sealed partial class WorkbenchWindow : Window
             Classes = { "paper", "rule" }, Padding = new Thickness(12),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = notes
         });
-        if (release.CanInstall) details.Children.Add(new HyperlinkButton
-        {
-            Content = "GitHub 發布頁面", NavigateUri = new Uri(ReleaseUrl(release)),
-            MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
-        });
+        if (release.CanInstall) details.Children.Add(DialogLink("GitHub 發布頁面", ReleaseUrl(release)));
         return release.CanInstall
             ? Ask("有新版本", release.Distribution == AppUpdate.Distribution.UbuntuDeb
                 ? $"要下載並安裝 {release.Tag} 嗎？安裝時請依 Ubuntu 的提示授權。"
