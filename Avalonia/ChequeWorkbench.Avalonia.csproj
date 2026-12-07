@@ -4,7 +4,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.3.0</Version>
+    <ApplicationIcon>Assets/ChequeWorkbench.ico</ApplicationIcon>
+    <Version>1.3.1</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,6 +19,9 @@
       <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/ChequeWorkbench.png" />
   </ItemGroup>
   <ItemGroup Condition="Exists('bin/ReportBridge.exe')">
     <EmbeddedResource Include="bin/ReportBridge.exe" LogicalName="ReportBridge.exe" />

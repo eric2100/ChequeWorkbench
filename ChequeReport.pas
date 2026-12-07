@@ -12,6 +12,7 @@ type
   TReportInput = record
     Key, LabelText: string;
     Kind: TInputKind;
+    OriginalFormat, RecordOnly: Boolean;
   end;
   TReportInputs = array of TReportInput;
 
@@ -32,7 +33,8 @@ type
     ChequeDateField, PayeeField, WordsField, AmountField);
   TFieldPosition = record
     Name, LabelText: string;
-    X, Y, W, H: Integer;
+    X, Y, W, H: Double;
+    FontHeight: Integer;
   end;
   TFieldInjector = class(TComponent)
   public
@@ -48,16 +50,17 @@ type
   end;
 
 const
-  // Source positions from gmoney.fr3, rounded to the nearest FastReport unit.
+  // Debug/Win32/gmoney.fr3 stores its A4 bounds in 96-DPI units.
+  OriginalFormatTag = 'ChequeWorkbench.TCB.DebugLayout';
   Fields: array[TChequeField] of TFieldPosition = (
-    (Name:'C_DATE1'; LabelText:'存根日期'; X:459; Y:85; W:23; H:106),
-    (Name:'C_PEOPLE'; LabelText:'存根抬頭'; X:418; Y:85; W:26; H:106),
-    (Name:'C_MONEY'; LabelText:'存根金額'; X:340; Y:85; W:26; H:102),
-    (Name:'C_MEMO'; LabelText:'存根備註'; X:265; Y:86; W:26; H:102),
-    (Name:'L_DATE'; LabelText:'支票日期'; X:490; Y:624; W:26; H:129),
-    (Name:'L_PEOPLE'; LabelText:'支票抬頭'; X:463; Y:384; W:26; H:420),
-    (Name:'L_CMONEY_C'; LabelText:'中文金額'; X:432; Y:384; W:26; H:420),
-    (Name:'L_CMONEY_E'; LabelText:'數字金額'; X:397; Y:384; W:26; H:340));
+    (Name:'C_DATE1'; LabelText:'存根日期'; X:457.32313; Y:84.48825; W:22.67718; H:105.82684; FontHeight:13),
+    (Name:'C_PEOPLE'; LabelText:'存根抬頭'; X:416.96877; Y:84.48825; W:26.45671; H:105.82684; FontHeight:13),
+    (Name:'C_MONEY'; LabelText:'存根金額'; X:343.93723; Y:85.26778; W:26.45671; H:102.04731; FontHeight:13),
+    (Name:'C_MEMO'; LabelText:'存根備註'; X:0; Y:0; W:0; H:0; FontHeight:16),
+    (Name:'L_DATE'; LabelText:'支票日期'; X:483.77984; Y:621.96104; W:26.45671; H:128.50402; FontHeight:16),
+    (Name:'L_PEOPLE'; LabelText:'支票抬頭'; X:466.88219; Y:378.07112; W:26.45671; H:419.52783; FontHeight:21),
+    (Name:'L_CMONEY_C'; LabelText:'中文金額'; X:432.08689; Y:378.07112; W:26.45671; H:419.52783; FontHeight:21),
+    (Name:'L_CMONEY_E'; LabelText:'數字金額'; X:397.07112; Y:378.07112; W:26.45671; H:340.1577; FontHeight:21));
   RasterScale = 4;
   FastReportA4Width = 210 / 25.4 * 96;
   FastReportA4Height = 297 / 25.4 * 96;
@@ -80,6 +83,7 @@ begin
       Field.Kind := InputKinds[Legacy];
       Field.Key := CommonKeys[Field.Kind];
       Field.LabelText := CommonLabels[Field.Kind];
+      Field.OriginalFormat := View.Tag = OriginalFormatTag;
       Exit(True);
     end;
   if not SameText(Copy(View.Name,1,6),'INPUT_') then Exit(False);
@@ -111,15 +115,19 @@ begin
 end;
 
 function CollectInputs(Report: TfrReport): TReportInputs;
-var I, J: Integer; Field: TReportInput; View: TfrView;
+var I, J: Integer; Field: TReportInput; View: TfrView; HasMemo, OriginalFormat: Boolean;
 begin
   Result := nil;
+  OriginalFormat := False;
+  HasMemo := False;
   if Report.Pages.Count <> 1 then
     raise Exception.Create('套印版型只能有一頁。');
   for I := 0 to Report.Pages[0].Objects.Count-1 do
   begin
     View := TfrView(Report.Pages[0].Objects[I]);
     if not View.Visible or not ReadInput(View,Field) then Continue;
+    OriginalFormat := OriginalFormat or Field.OriginalFormat;
+    HasMemo := HasMemo or (Field.Kind = ikMemo);
     J := 0;
     while (J < Length(Result)) and (Result[J].Key <> Field.Key) do Inc(J);
     if J < Length(Result) then Continue;
@@ -128,6 +136,17 @@ begin
   end;
   if Length(Result) = 0 then
     raise Exception.Create('版型沒有可填寫的欄位。請在設計器加入名稱以 INPUT_ 開頭的文字物件。');
+  if OriginalFormat and not HasMemo then
+  begin
+    // The supplied FastReport layout has no memo object, but records still store a memo.
+    Field := Default(TReportInput);
+    Field.Kind := ikMemo;
+    Field.RecordOnly := True;
+    Field.Key := CommonKeys[ikMemo];
+    Field.LabelText := '存根備註（只存紀錄）';
+    SetLength(Result,Length(Result)+1);
+    Result[High(Result)] := Field;
+  end;
 end;
 
 procedure DrawTextField(View: TfrPictureView; const Caption: string);
@@ -135,7 +154,8 @@ var
   Bitmap: TBitmap;
   Source, Rotated: TLazIntfImage;
   PNG: TPortableNetworkGraphic;
-  X, Y: Integer;
+  X, Y, PadX, PadY, FontHeight: Integer;
+  Field: TChequeField;
 begin
   if (View.Width < 1) or (View.Height < 1) or
      (View.Width > 1200) or (View.Height > 1200) then
@@ -149,11 +169,26 @@ begin
     Bitmap.Canvas.Brush.Color := clWhite;
     Bitmap.Canvas.FillRect(0,0,Bitmap.Width,Bitmap.Height);
     Bitmap.Canvas.Font.Name := 'Microsoft JhengHei';
-    Bitmap.Canvas.Font.Height := -16*RasterScale;
+    FontHeight := 16*RasterScale;
+    PadX := 2*RasterScale;
+    PadY := 0;
+    if View.Tag = OriginalFormatTag then
+    begin
+      Bitmap.Canvas.Font.Name := 'Arial';
+      for Field := Low(Field) to High(Field) do
+        if SameText(View.Name,Fields[Field].Name) then
+        begin
+          FontHeight := Round(Fields[Field].FontHeight*RasterScale*72/96);
+          Break;
+        end;
+      PadX := Round(2*RasterScale*72/96);
+      PadY := Round(RasterScale*72/96);
+    end;
+    Bitmap.Canvas.Font.Height := -FontHeight;
     Bitmap.Canvas.Font.Color := clBlack;
-    if Bitmap.Canvas.TextWidth(Caption) > Bitmap.Width-4*RasterScale then
+    if Bitmap.Canvas.TextWidth(Caption) > Bitmap.Width-2*PadX then
       raise Exception.CreateFmt('「%s」超過套印欄位寬度，請縮短內容或調整版型。',[Caption]);
-    Bitmap.Canvas.TextOut(2*RasterScale,0,Caption);
+    Bitmap.Canvas.TextOut(PadX,PadY,Caption);
     Source := Bitmap.CreateIntfImage;
     Rotated := TLazIntfImage.Create(0,0);
     Rotated.DataDescription := Source.DataDescription;
@@ -192,11 +227,14 @@ begin
   ScaleY := Page.PrnInfo.PgH / FastReportA4Height;
   for Field := Low(Field) to High(Field) do
   begin
+    if Field = StubMemoField then Continue;
     View := TfrPictureView.Create(Page);
     with Fields[Field] do
     begin
       View.Name := Name;
-      View.SetBounds(Round(X*ScaleX),Round(Y*ScaleY),Round(W*ScaleX),Round(H*ScaleY));
+      View.Tag := OriginalFormatTag;
+      View.SetBounds(Round(X*ScaleX),Round(Y*ScaleY),Round((X+W)*ScaleX)-Round(X*ScaleX),
+        Round((Y+H)*ScaleY)-Round(Y*ScaleY));
       if DesignMode then DrawTextField(View,LabelText);
     end;
   end;
@@ -223,14 +261,32 @@ begin
   finally Report.Free; end;
 end;
 
-function InputText(const Field: TReportInput; const Entry: TCheque; Legacy: Boolean): string;
+function InputText(const Field: TReportInput; const Entry: TCheque; Legacy: Boolean;
+  OriginalFormat: Boolean = False): string;
+var DateValue: TDateTime; Y, M, D: Word; NumberFormat: TFormatSettings;
 begin
+  if OriginalFormat and (Field.Kind in [ikStubDate,ikChequeDate]) then
+  begin
+    if Field.Kind = ikStubDate then DateValue := Entry.StubDate
+    else DateValue := Entry.ChequeDate;
+    if DateValue = 0 then Exit('');
+    DecodeDate(DateValue,Y,M,D);
+    if Field.Kind = ikStubDate then Exit(Format('%.3d/%d/%d',[Y-1911,M,D]));
+    Exit(Format('%.3d    %.2d    %d',[Y-1911,M,D]));
+  end;
   case Field.Kind of
     ikStubDate: Result := PrintDate(Entry.StubDate,False);
     ikStubPayee: Result := Entry.StubPayee;
     ikAmount:
       begin
-        Result := IntToStr(Entry.Amount);
+        if OriginalFormat then
+        begin
+          NumberFormat := DefaultFormatSettings;
+          NumberFormat.ThousandSeparator := ',';
+          NumberFormat.DecimalSeparator := '.';
+          Result := FormatFloat('#,##0',Entry.Amount,NumberFormat);
+        end
+        else Result := IntToStr(Entry.Amount);
         if Legacy then Result := Result+'.-';
       end;
     ikMemo: Result := Entry.Memo;
@@ -245,7 +301,8 @@ procedure TFieldInjector.ReadMemo(Memo: TStringList; View: TfrView);
 var Field: TReportInput;
 begin
   if (View is TfrMemoView) and ReadInput(View,Field) then
-    Memo.Text := InputText(Field,Entry,not SameText(Copy(View.Name,1,6),'INPUT_'));
+    Memo.Text := InputText(Field,Entry,not SameText(Copy(View.Name,1,6),'INPUT_'),
+      Field.OriginalFormat);
 end;
 
 function PrepareCheque(Report: TfrReport; const Template: string; const Entry: TCheque): TReportInputs;
@@ -258,7 +315,7 @@ begin
     View := TfrView(Report.Pages[0].Objects[I]);
     if not View.Visible or not ReadInput(View,Field) then Continue;
     if View is TfrPictureView then
-      DrawTextField(TfrPictureView(View),InputText(Field,Entry,True))
+      DrawTextField(TfrPictureView(View),InputText(Field,Entry,True,Field.OriginalFormat))
     else
       View.Memo.Clear;
   end;
@@ -287,7 +344,8 @@ begin
     Memo.ScrollBars := ssAutoVertical;
     Memo.AccessibleName := '套印欄位與內容';
     for Field in Fields do
-      Memo.Lines.Add(Field.LabelText+FieldSeparator+InputText(Field,Entry,False));
+      if not Field.RecordOnly then
+        Memo.Lines.Add(Field.LabelText+FieldSeparator+InputText(Field,Entry,Field.OriginalFormat,Field.OriginalFormat));
     CloseButton := TButton.Create(Dialog);
     CloseButton.Parent := Dialog;
     CloseButton.Align := alBottom;
@@ -300,7 +358,7 @@ begin
 end;
 
 procedure TPreviewActions.AddControls(var Preview: TfrPreviewForm);
-var Bar: TPanel; TextButton, PrintButton: TButton;
+var Bar: TPanel; TextButton, PrintButton, CloseButton: TButton;
 begin
   Bar := TPanel.Create(Preview);
   Bar.Parent := Preview;
@@ -325,6 +383,15 @@ begin
   TextButton.Caption := '查看套印內容(&T)';
   TextButton.AccessibleName := '查看套印內容';
   TextButton.OnClick := @ShowText;
+  CloseButton := TButton.Create(Bar);
+  CloseButton.Parent := Bar;
+  CloseButton.Left := TextButton.BoundsRect.Right;
+  CloseButton.Align := alLeft;
+  CloseButton.Width := Preview.Scale96ToForm(110);
+  CloseButton.Caption := '關閉預覽';
+  CloseButton.AccessibleName := '關閉預覽';
+  CloseButton.Cancel := True;
+  CloseButton.OnClick := @Preview.ExitBtnClick;
 end;
 
 procedure PreviewCheque(const Template: string; const Entry: TCheque);

@@ -41,6 +41,7 @@
       </Fluent2Theme.Palettes>
     </Fluent2Theme>
     <Style Selector="Window.workbench">
+      <Setter Property="Icon" Value="/Assets/ChequeWorkbench.png" />
       <Setter Property="Background" Value="{DynamicResource WorkbenchDesk}" />
       <Setter Property="Foreground" Value="{DynamicResource WorkbenchInk}" />
       <Setter Property="FontFamily" Value="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI" />

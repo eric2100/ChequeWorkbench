@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
@@ -108,6 +109,10 @@ internal sealed partial class WorkbenchWindow : Window
     {
         Directory.CreateDirectory(Library);
         store = new ChequeStore(Path.Combine(folder, "cheques.sqlite3"));
+        var archivedDefault = false;
+        Exception? archiveError = null;
+        try { archivedDefault = ArchivePreviousDefaultTemplate(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { archiveError = ex; }
         ListTemplates();
         try { await Select(new Cheque()); }
         catch (Exception ex) when (File.Exists(Coop))
@@ -118,7 +123,30 @@ internal sealed partial class WorkbenchWindow : Window
             return;
         }
         RefreshHistory();
-        Status("");
+        if (archiveError is not null)
+            Status("無法備份舊版型，已保留目前的合作金庫版型。", true, archiveError.Message);
+        else
+            Status(archivedDefault ? "已備份舊合作金庫版型，改用修正後的內建版型。" : "");
+    }
+
+    private bool ArchivePreviousDefaultTemplate()
+    {
+        const string previousDefaultSha256 = "534C139F578A0CC1531D24C98BB964F2DB0BF71575CF6E3B8021C43AD406AECC";
+        var backup = Path.Combine(folder, "cheque.before-v1.3.1.lrf.bak");
+        if (File.Exists(backup) || !File.Exists(Coop)) return false;
+
+        try
+        {
+            using var oldTemplate = new FileStream(Coop, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            // Only migrate the byte-identical previous default. A different file may contain user alignment changes.
+            if (Convert.ToHexString(SHA256.HashData(oldTemplate)) != previousDefaultSha256) return false;
+            File.Move(Coop, backup);
+            return true;
+        }
+        catch (IOException) when (!File.Exists(Coop) || File.Exists(backup))
+        {
+            return false;
+        }
     }
 
     private void ListTemplates()

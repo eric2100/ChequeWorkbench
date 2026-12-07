@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-在 Windows 上填寫存根和支票欄位，以同一筆金額套印。使用者確認新版預設沿用既有 A4 套印位置。來源版型為舊專案的 `gmoney.fr3`。
+在 Windows 上填寫存根和支票欄位，以同一筆金額套印。內建合作金庫版型以舊專案的 `Debug\Win32\gmoney.fr3` 為準，使用 A4 直向與民國日期。存根備註會隨紀錄儲存。
 
 新版主畫面使用 C# 和 Avalonia UI。新版和 Lazarus 版都以 LazReport 預覽和列印，並用本機 SQLite 儲存紀錄。可以搜尋並開啟舊紀錄，也可以在報表設計器調整版型。
 
