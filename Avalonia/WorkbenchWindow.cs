@@ -692,8 +692,10 @@ internal sealed partial class WorkbenchWindow : Window
             if (manual) Status("目前沒有新版可下載。");
             return;
         }
-        if (!await CanDiscard() || !await ConfirmUpdate(release)) return;
-        if (OperatingSystem.IsLinux())
+        var downloadInApp = OperatingSystem.IsWindows();
+        if (downloadInApp && !await CanDiscard()) return;
+        if (!await ConfirmUpdate(release)) return;
+        if (!downloadInApp)
         {
             OpenWebsite(ReleaseUrl(release));
             Status("已開啟 GitHub 下載頁面。");

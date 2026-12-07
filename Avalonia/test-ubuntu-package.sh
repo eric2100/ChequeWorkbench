@@ -24,7 +24,8 @@ cat "$work/preview-response.json"
 jq -e '.width >= 594 and .width <= 596 and .height >= 841 and .height <= 843
   and any(.fields[]; .value == "預覽測試")' "$work/preview-response.json"
 
-jq --arg layout "$package/template-example.lrf" '.layout = $layout | .extra = {REFERENCE: "UBUNTU-TEST", DATE_DUE: "2026-12-10"}' \
+jq --arg layout "$package/template-example.lrf" --arg destination "$work/custom.png" \
+    '.layout = $layout | .destination = $destination | .extra = {REFERENCE: "UBUNTU-TEST", DATE_DUE: "2026-12-10"}' \
     "$work/preview-request.json" > "$work/custom-request.json"
 xvfb-run -a "$package/ReportBridge" "$work/custom-request.json" "$work/custom-response.json"
 jq -e 'any(.fields[]; .value == "UBUNTU-TEST")' "$work/custom-response.json"
@@ -51,7 +52,7 @@ done
 test -n "$pdf"
 awk '/^Pages:/ {one=($2==1)} /^Page size:/ {a4=($3>594 && $3<597 && $5>840 && $5<843)} END {exit !(one && a4)}' "$work/pdf-info.txt"
 pdftoppm -singlefile -scale-to 1200 -gray "$pdf" "$work/print"
-/usr/bin/python3 - "$work/preview.png" "$work/print.pgm" <<'PY'
+/usr/bin/python3 - "$work/preview.png" "$work/custom.png" "$work/print.pgm" <<'PY'
 from PIL import Image
 from sys import argv
 
