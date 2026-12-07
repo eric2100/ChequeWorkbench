@@ -21,6 +21,12 @@
       <OtherUnitFiles Value="..;../.build/inspector"/>
       <UnitOutputDirectory Value="obj/pascal/$(TargetCPU)-$(TargetOS)"/>
     </SearchPaths>
-    <Linking><Options><Win32><GraphicApplication Value="True"/></Win32></Options></Linking>
+    <Linking>
+      <Debugging>
+        <GenerateDebugInfo Value="False"/>
+        <StripSymbols Value="True"/>
+      </Debugging>
+      <Options><Win32><GraphicApplication Value="True"/></Win32></Options>
+    </Linking>
   </CompilerOptions>
 </CONFIG>
