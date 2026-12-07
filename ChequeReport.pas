@@ -32,7 +32,7 @@ procedure VerifyReport(const Template, PreparedFile: string; const Entry: TChequ
 
 implementation
 
-uses Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils,
+uses Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils, LR_Prntr,
   Controls, Forms, StdCtrls, ExtCtrls,
   PrintersDlgs, LR_Class, LR_Desgn, LR_View;
 
@@ -319,10 +319,9 @@ begin
       Field.OriginalFormat);
 end;
 
-function PrepareCheque(Report: TfrReport; const Template: string; const Entry: TCheque): TReportInputs;
+function PrepareLoadedCheque(Report: TfrReport; const Entry: TCheque): TReportInputs;
 var I: Integer; Field: TReportInput; View: TfrView; Injector: TFieldInjector;
 begin
-  LoadLayout(Report,Template,False);
   Result := CollectInputs(Report);
   for I := 0 to Report.Pages[0].Objects.Count-1 do
   begin
@@ -339,6 +338,12 @@ begin
   Report.ShowProgress := False;
   if not Report.PrepareReport or (Report.EMFPages.Count <> 1) then
     raise Exception.Create('無法產生單頁支票預覽。請檢查版型設定。');
+end;
+
+function PrepareCheque(Report: TfrReport; const Template: string; const Entry: TCheque): TReportInputs;
+begin
+  LoadLayout(Report,Template,False);
+  Result := PrepareLoadedCheque(Report,Entry);
 end;
 
 procedure TPreviewActions.ShowText(Sender: TObject);
@@ -485,48 +490,58 @@ end;
 
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
   const PdfFile: string): Boolean;
-var Report: TfrReport; Dialog: TPrintDialog; Copies, PdfPrinter: Integer;
+var Report: TfrReport; Dialog: TPrintDialog; Copies, InitialPrinter, PdfPrinter: Integer;
     {$IFDEF WINDOWS}PreviousHandle: PtrUInt;{$ENDIF}
 begin
   Result := False;
   if Printer.Printers.Count = 0 then
     raise Exception.Create('這台電腦還沒有可用的印表機。');
-  Copies := 1;
-  if PdfFile = '' then
-  begin
-    Dialog := TPrintDialog.Create(nil);
-    try
-      Dialog.MinPage := 1;
-      Dialog.MaxPage := 1;
-      Dialog.FromPage := 1;
-      Dialog.ToPage := 1;
-      Dialog.Copies := 1;
-      {$IFDEF LINUX}Dialog.Title := '列印';{$ENDIF}
-      {$IFDEF WINDOWS}
-      // The bridge has no visible main form. Keep the dialog above the Avalonia preview.
-      PreviousHandle := Application.Handle;
-      if OwnerWindow <> 0 then Application.Handle := OwnerWindow;
-      try
-        if not Dialog.Execute then Exit;
-      finally
-        Application.Handle := PreviousHandle;
-      end;
-      {$ELSE}
-      if not Dialog.Execute then Exit;
-      {$ENDIF}
-      Copies := Dialog.Copies;
-    finally Dialog.Free; end;
-  end
-  else
-  begin
-    PdfPrinter := Printer.Printers.IndexOf('Microsoft Print to PDF');
-    if PdfPrinter < 0 then raise Exception.Create('找不到 Microsoft Print to PDF。');
-    Printer.PrinterIndex := PdfPrinter;
-  end;
   Report := TfrReport.Create(nil);
   try
-    // Prepare against the selected printer so its driver supplies the page metrics.
-    PrepareCheque(Report,Template,Entry);
+    if Template <> '' then
+    begin
+      // Loading a saved layout can select the printer stored in the template.
+      InitialPrinter := Printer.PrinterIndex;
+      LoadLayout(Report,Template,False);
+      if Printer.PrinterIndex <> InitialPrinter then Printer.PrinterIndex := InitialPrinter;
+    end;
+
+    Copies := 1;
+    if PdfFile = '' then
+    begin
+      Dialog := TPrintDialog.Create(nil);
+      try
+        Dialog.MinPage := 1;
+        Dialog.MaxPage := 1;
+        Dialog.FromPage := 1;
+        Dialog.ToPage := 1;
+        Dialog.Copies := 1;
+        {$IFDEF LINUX}Dialog.Title := '列印';{$ENDIF}
+        {$IFDEF WINDOWS}
+        // The bridge has no visible main form. Keep the dialog above the Avalonia preview.
+        PreviousHandle := Application.Handle;
+        if OwnerWindow <> 0 then Application.Handle := OwnerWindow;
+        try
+          if not Dialog.Execute then Exit;
+        finally
+          Application.Handle := PreviousHandle;
+        end;
+        {$ELSE}
+        if not Dialog.Execute then Exit;
+        {$ENDIF}
+        Copies := Dialog.Copies;
+      finally Dialog.Free; end;
+    end
+    else
+    begin
+      PdfPrinter := Printer.Printers.IndexOf('Microsoft Print to PDF');
+      if PdfPrinter < 0 then raise Exception.Create('找不到 Microsoft Print to PDF。');
+      Printer.PrinterIndex := PdfPrinter;
+    end;
+
+    Prn.Printer := Printer;
+    if Template = '' then LoadLayout(Report,Template,False);
+    PrepareLoadedCheque(Report,Entry);
     if PdfFile <> '' then Printer.FileName := PdfFile;
     try
       Report.PrintPreparedReport('1',Copies);
