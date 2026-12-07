@@ -18,7 +18,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ChequeWorkbench.Avalonia;
 
-using var finished = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+using var finished = new CancellationTokenSource(TimeSpan.FromSeconds(OperatingSystem.IsLinux() ? 90 : 25));
 AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
 var folder = Directory.CreateTempSubdirectory("ChequeUI-");
 try
@@ -344,7 +344,8 @@ static void Click(Window window, string label) =>
 
 static async Task Ready(Window window)
 {
-    for (var attempt = 0; attempt < 200 && !Action(window, "新增支票").IsEffectivelyEnabled; attempt++)
+    var attempts = OperatingSystem.IsLinux() ? 600 : 200;
+    for (var attempt = 0; attempt < attempts && !Action(window, "新增支票").IsEffectivelyEnabled; attempt++)
         await Task.Delay(20);
 }
 

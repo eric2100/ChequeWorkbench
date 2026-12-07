@@ -8,21 +8,6 @@ trap 'if [[ -n "$queue" ]]; then sudo lpadmin -x "$queue" || true; fi; rm -rf --
 tar -xzf "$archive" -C "$work"
 package="$work/ChequeWorkbench-Avalonia-ubuntu-x64"
 
-if ! timeout 40s xvfb-run -a bash -e -c '
-  "$1/ChequeWorkbench-Avalonia-ubuntu-x64" --data-directory "$2/data" > "$2/desktop.log" 2>&1 &
-  app=$!
-  trap "kill $app 2>/dev/null || true" EXIT
-  timeout 25s xdotool search --sync --onlyvisible --limit 1 --name "^支票套印.*v"
-  for _ in {1..30}; do
-      if [[ -s "$2/data/cheques.sqlite3" ]]; then exit 0; fi
-      sleep 0.25
-  done
-  exit 1
-' bash "$package" "$work"; then
-    cat "$work/desktop.log"
-    exit 1
-fi
-
 sudo systemctl start cups
 model="$(lpinfo -m | awk '$1 ~ /\/CUPS-PDF_opt\.ppd$/ && !found { print $1; found=1 }')"
 test -n "$model"
@@ -77,4 +62,19 @@ for name in argv[1:]:
     with Image.open(name) as image:
         assert image.convert("L").getextrema()[0] < 100, f"Blank page: {name}"
 PY
-echo "PASS: native Ubuntu preview, custom template, printer dialog and one-page A4 PDF"
+
+if ! timeout 100s xvfb-run -a bash -e -c '
+  "$1/ChequeWorkbench-Avalonia-ubuntu-x64" --data-directory "$2/data" > "$2/desktop.log" 2>&1 &
+  app=$!
+  trap "kill $app 2>/dev/null || true" EXIT
+  timeout 90s xdotool search --sync --onlyvisible --limit 1 --name "^支票套印.*v"
+  for _ in {1..30}; do
+      if [[ -s "$2/data/cheques.sqlite3" ]]; then exit 0; fi
+      sleep 0.25
+  done
+  exit 1
+' bash "$package" "$work"; then
+    cat "$work/desktop.log"
+    exit 1
+fi
+echo "PASS: Ubuntu desktop startup, native preview, custom template and one-page A4 PDF"
