@@ -30,3 +30,5 @@ powershell -ExecutionPolicy Bypass -File .\Build.ps1
 以 `-LazarusDir` 指定自訂 Lazarus 安裝目錄。發布檔與授權檔預設輸出到 `bin\publish`，也可用 `-OutputDirectory` 指定新版的獨立目錄。
 
 先以原版 `--smoke-test <舊版測試輸出目錄>` 產生 SQLite 和 .lrf 測試資料，再執行 Avalonia 版 `--smoke-test <新版測試輸出目錄> <舊版測試輸出目錄>`。結果寫入新版目錄的 `result.txt`。裝有 Microsoft Print to PDF 時也會產出 PDF。
+
+建置報表元件後，可在本目錄執行 `dotnet run --project ../Avalonia.Tests -c Release`，驗證新增、儲存、載入和切換版型的表單操作。

@@ -31,10 +31,10 @@ internal sealed class WorkbenchWindow : Window
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox search = new() { PlaceholderText = "抬頭、備註、日期或版型" };
     private readonly ListBox history = new();
-    private readonly CheckBox whole = new() { Content = "加上「整」" };
     private readonly DockPanel shell = new() { Margin = new Thickness(24) };
     private TextBox? amount;
     private TextBox? words;
+    private CheckBox? whole;
     private bool loading;
     private bool dirty;
     private bool busy;
@@ -130,7 +130,6 @@ internal sealed class WorkbenchWindow : Window
         Content = shell;
 
         templates.SelectionChanged += async (_, _) => { if (!loading) await Run(ChangeTemplate); };
-        whole.IsCheckedChanged += (_, _) => { if (!loading) ConvertAmount(); };
         search.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Run(Find); };
         history.DoubleTapped += async (_, e) =>
         {
@@ -302,9 +301,9 @@ internal sealed class WorkbenchWindow : Window
             inputs.Clear();
             amount = null;
             words = null;
-            whole.IsChecked = entry.Whole;
             var hasConversion = definitions.Any(d => d.Kind == FieldKind.Amount)
                 && definitions.Any(d => d.Kind == FieldKind.Words);
+            whole = hasConversion ? new CheckBox { Content = "加上「整」", IsChecked = entry.Whole } : null;
             foreach (var group in definitions.OrderBy(d => d.Kind).GroupBy(d => d.Kind switch
             {
                 <= FieldKind.Words => "支票",
@@ -348,7 +347,7 @@ internal sealed class WorkbenchWindow : Window
                     inputs.Add(definition, control);
                     var field = new StackPanel { Spacing = 4 };
                     field.Children.Add(new TextBlock { Text = definition.Label });
-                    if (definition.Kind == FieldKind.Amount && hasConversion)
+                    if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
                         var convert = new DockPanel();
                         var convertButton = Button("重新轉換", () =>
@@ -359,8 +358,9 @@ internal sealed class WorkbenchWindow : Window
                         });
                         DockPanel.SetDock(convertButton, Dock.Right);
                         convert.Children.Add(convertButton);
-                        DockPanel.SetDock(whole, Dock.Right);
-                        convert.Children.Add(whole);
+                        wholeOption.IsCheckedChanged += (_, _) => { if (!loading) ConvertAmount(); };
+                        DockPanel.SetDock(wholeOption, Dock.Right);
+                        convert.Children.Add(wholeOption);
                         convert.Children.Add(control);
                         field.Children.Add(convert);
                     }
@@ -403,7 +403,7 @@ internal sealed class WorkbenchWindow : Window
         dirty = true;
         if (words is not null && amount is not null)
             words.Text = ChequeFormat.ReadAmount(amount.Text ?? "", out var value)
-                ? ChequeFormat.Words(value, whole.IsChecked == true) : "";
+                ? ChequeFormat.Words(value, whole?.IsChecked == true) : "";
     }
 
     private Cheque BuildEntry()
@@ -418,7 +418,7 @@ internal sealed class WorkbenchWindow : Window
             }
             entry = entry with { Amount = number };
         }
-        if (amount is not null && words is not null)
+        if (whole is not null)
             entry = entry with { Whole = whole.IsChecked == true };
         foreach (var (field, control) in inputs)
         {

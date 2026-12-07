@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -11,7 +12,11 @@ internal sealed record ReportField(string Key, string Label, FieldKind Kind);
 
 internal static class ReportClient
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        // Free Pascal 3.2.2 can misread adjacent Unicode escapes in Chinese paths and text.
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     public static async Task<ReportField[]> Inputs(string layout)
     {
