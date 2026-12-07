@@ -1,0 +1,26 @@
+<CONFIG>
+  <ProjectOptions>
+    <Version Value="12"/>
+    <General>
+      <ResourceType Value="res"/>
+      <UseXPManifest Value="True"/>
+      <XPManifest><DpiAware Value="True/PM_V2"/></XPManifest>
+    </General>
+    <RequiredPackages Count="2">
+      <Item1><PackageName Value="LazReport"/></Item1>
+      <Item2><PackageName Value="LCL"/></Item2>
+    </RequiredPackages>
+    <Units Count="1">
+      <Unit0><Filename Value="ReportBridge.lpr"/><IsPartOfProject Value="True"/></Unit0>
+    </Units>
+  </ProjectOptions>
+  <CompilerOptions>
+    <Version Value="11"/>
+    <Target><Filename Value="bin/ReportBridge"/></Target>
+    <SearchPaths>
+      <OtherUnitFiles Value="..;../.build/inspector"/>
+      <UnitOutputDirectory Value="obj/pascal/$(TargetCPU)-$(TargetOS)"/>
+    </SearchPaths>
+    <Linking><Options><Win32><GraphicApplication Value="True"/></Win32></Options></Linking>
+  </CompilerOptions>
+</CONFIG>

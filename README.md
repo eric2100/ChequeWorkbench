@@ -6,6 +6,8 @@
 
 [下載 Windows x64 最新版](https://github.com/eric2100/ChequeWorkbench/releases/latest)
 
+自 v1.2.0 起提供 [C# Avalonia 版](Avalonia/README.md)，可沿用原有 SQLite 紀錄與 LazReport 版型。以下為 Lazarus 版的使用和建置說明。
+
 ![支票套印主畫面，畫面中的紀錄為範例資料](docs/main-window.png)
 
 ## 使用方式

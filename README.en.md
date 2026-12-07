@@ -6,6 +6,8 @@ ChequeWorkbench is a Windows desktop app for printing cheques and stubs. It swit
 
 [Download the latest Windows x64 release](https://github.com/eric2100/ChequeWorkbench/releases/latest)
 
+The [C# Avalonia edition](Avalonia/README.md) is available starting with v1.2.0 and uses the same SQLite records and LazReport templates. The instructions below apply to the Lazarus edition.
+
 ![ChequeWorkbench main window showing sample records](docs/main-window.png)
 
 ## Use
