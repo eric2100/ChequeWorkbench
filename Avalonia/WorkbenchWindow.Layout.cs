@@ -35,6 +35,7 @@ internal sealed partial class WorkbenchWindow
     private readonly ProgressBar downloadBar = new() { Minimum = 0, Maximum = 100, Height = 7 };
     private readonly TextBlock downloadPercent = new() { Classes = { "secondary" } };
     private Button openRecord = null!;
+    private MenuItem deleteTemplate = null!;
     private Button errorDetails = null!;
     private string? diagnostic;
 
@@ -102,6 +103,10 @@ internal sealed partial class WorkbenchWindow
         templateMenu.Items.Add(MenuAction("匯入版型…", "Ctrl+I", 'I', Import));
         templateMenu.Items.Add(MenuAction("複製目前的版型…", "Ctrl+Shift+D", 'C', Copy));
         templateMenu.Items.Add(MenuAction("調整套印版型…", "Ctrl+Shift+E", 'L', Design));
+        templateMenu.Items.Add(MenuAction("用 A4 掃描圖定位…", "Ctrl+Shift+J", 'J', DesignWithScan));
+        deleteTemplate = MenuAction("刪除銀行版型…", "Ctrl+Shift+Delete", 'V', DeleteTemplate, () => CanDeleteTemplate);
+        deleteTemplate.IsEnabled = false;
+        templateMenu.Items.Add(deleteTemplate);
         var manage = FlyoutCommand("管理版型", "Alt+M", 'M', templateMenu);
 
         var helpMenu = new MenuFlyout();
@@ -462,7 +467,7 @@ internal sealed partial class WorkbenchWindow
         return button;
     }
 
-    private MenuItem MenuAction(string label, string keys, char letter, Func<Task> action)
+    private MenuItem MenuAction(string label, string keys, char letter, Func<Task> action, Func<bool>? available = null)
     {
         var gesture = KeyGesture.Parse(keys);
         var item = new MenuItem { Header = label, InputGesture = gesture, HotKey = gesture };
@@ -471,7 +476,7 @@ internal sealed partial class WorkbenchWindow
         {
             if (item.Parent is MenuFlyoutPresenter menu) menu.Close();
             _ = Run(action);
-        }, item, letter: letter);
+        }, item, available, letter: letter);
         item.Click += async (_, _) => await Run(action);
         return item;
     }

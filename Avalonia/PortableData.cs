@@ -7,6 +7,8 @@ namespace ChequeWorkbench.Avalonia;
 
 internal static class PortableData
 {
+    internal const string ArchivedTemplates = "archived";
+
     public static void Prepare(string destination, string? previous)
     {
         if (Directory.Exists(destination)) return;
@@ -35,10 +37,11 @@ internal static class PortableData
                     || path.EndsWith(".lrf.bak", StringComparison.OrdinalIgnoreCase)))
                 File.Copy(source, Path.Combine(stage, Path.GetFileName(source)));
 
-            var previousTemplates = Path.Combine(previous, "templates");
-            if (Directory.Exists(previousTemplates))
+            foreach (var subdirectory in new[] { "templates", Path.Combine("templates", ArchivedTemplates) })
             {
-                var templates = Directory.CreateDirectory(Path.Combine(stage, "templates"));
+                var previousTemplates = Path.Combine(previous, subdirectory);
+                if (!Directory.Exists(previousTemplates)) continue;
+                var templates = Directory.CreateDirectory(Path.Combine(stage, subdirectory));
                 foreach (var source in Directory.EnumerateFiles(previousTemplates, "*.lrf"))
                     File.Copy(source, Path.Combine(templates.FullName, Path.GetFileName(source)));
             }

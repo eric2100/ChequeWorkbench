@@ -4,7 +4,7 @@ unit ChequeReport;
 
 interface
 
-uses ChequeData;
+uses ChequeData, ChequePrinter;
 
 type
   TInputKind = (ikChequeDate, ikPayee, ikAmount, ikWords, ikStubDate,
@@ -19,21 +19,26 @@ type
     LabelText, Value: string;
   end;
   TPreviewFields = array of TPreviewField;
+  TScanPlacement = record
+    WidthMm, HeightMm, CenterMm, TopMm: Double;
+  end;
+  PScanPlacement = ^TScanPlacement;
 
 function ReadReportInputs(const Template: string): TReportInputs;
 procedure CopyChequeTemplate(const Source, Destination: string);
 procedure PreviewCheque(const Template: string; const Entry: TCheque);
 procedure PreparePrintPreview(const Template, ImageFile: string; const Entry: TCheque;
-  out Width, Height: Integer; out PreviewFields: TPreviewFields);
+  out Width, Height: Integer; out Paper: TChequePaper; out PreviewFields: TPreviewFields);
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
-  const PdfFile: string = ''; const PreferredPrinter: string = ''): Boolean;
-procedure DesignCheque(const Template: string);
+  const PdfFile: string = ''; const PreferredPrinter: string = '';
+  Options: PChequePrintOptions = nil): Boolean;
+procedure DesignCheque(const Template: string; const ScanFile: string = ''; Placement: PScanPlacement = nil);
 procedure VerifyReport(const Template, PreparedFile: string; const Entry: TCheque);
 
 implementation
 
 uses {$IFDEF WINDOWS}Windows, OSPrinters, WinUtilPrn,{$ENDIF}
-  Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils, LR_Prntr,
+  Classes, SysUtils, Math, Graphics, Printers, IntfGraphics, LazFileUtils, LR_Prntr,
   Controls, Forms, StdCtrls, ExtCtrls,
   PrintersDlgs, LR_Class, LR_Desgn, LR_View;
 
@@ -56,6 +61,13 @@ type
     Entry: TCheque;
     procedure AddControls(var Preview: TfrPreviewForm);
     procedure ShowText(Sender: TObject);
+  end;
+  TScanGuide = class(TfrPictureView)
+  public
+    constructor Create(Page: TfrPage; Scan: TJPEGImage; Placement: PScanPlacement); reintroduce;
+    procedure Draw(ACanvas: TCanvas); override;
+    function PointInView(AX, AY: Integer): Boolean; override;
+    function FindAlignSide(const Vert: Boolean; const Value: Integer; out Found: Integer): Boolean; override;
   end;
 
 const
@@ -443,28 +455,34 @@ begin
 end;
 
 procedure PreparePrintPreview(const Template, ImageFile: string; const Entry: TCheque;
-  out Width, Height: Integer; out PreviewFields: TPreviewFields);
+  out Width, Height: Integer; out Paper: TChequePaper; out PreviewFields: TPreviewFields);
 var Report: TfrReport; Fields: TReportInputs; Field: TReportInput;
     Bitmap: TBitmap; Image: TPortableNetworkGraphic; Index: Integer;
-    Page: PfrPageInfo; Info: TfrPrnInfo; Area: TRect;
+    Page: PfrPageInfo; Info: TfrPrnInfo; Area: TRect; MatchingPaper: Boolean;
 begin
   Report := TfrReport.Create(nil);
   Bitmap := TBitmap.Create;
   Image := TPortableNetworkGraphic.Create;
   try
-    Fields := PrepareCheque(Report,Template,Entry);
+    LoadLayout(Report,Template,False);
+    Fields := PrepareLoadedCheque(Report,Entry);
+    Paper := ReportPaper(Report.Pages[0],Template);
     Page := Report.EMFPages[0];
     Info := Page^.PrnInfo;
-    if (Info.PPgw > 0) and (Info.PPgh > 0) and (Info.ResX > 0) and (Info.ResY > 0) then
+    MatchingPaper := (Info.PPgw > 0) and (Info.PPgh > 0) and (Info.ResX > 0) and (Info.ResY > 0)
+      and (Abs(Info.PPgw * 254 / Info.ResX - Paper.Width10) <= 5)
+      and (Abs(Info.PPgh * 254 / Info.ResY - Paper.Height10) <= 5);
+    if not MatchingPaper then
     begin
-      Width := Round(Info.PPgw * 72 / Info.ResX);
-      Height := Round(Info.PPgh * 72 / Info.ResY);
+      Width := Round(Paper.Width10 * 72 / 254);
+      Height := Round(Paper.Height10 * 72 / 254);
+      Page^.PrnInfo.Pgw := Round(Paper.Width10 * 93 / (1.022 * 254));
+      Page^.PrnInfo.Pgh := Round(Paper.Height10 * 93 / (1.015 * 254));
     end
     else
     begin
-      // The LazReport virtual printer stores paper sizes in tenths of a millimetre.
-      Width := Round(Page^.pgWidth * 72 / 254);
-      Height := Round(Page^.pgHeight * 72 / 254);
+      Width := Round(Info.PPgw * 72 / Info.ResX);
+      Height := Round(Info.PPgh * 72 / Info.ResY);
     end;
     if (Width < 1) or (Height < 1) or (Width > 2000) or (Height > 2000) then
       raise Exception.Create('紙張尺寸超出預覽可顯示的範圍。');
@@ -472,7 +490,7 @@ begin
     Bitmap.Canvas.Brush.Color := clWhite;
     Bitmap.Canvas.FillRect(0,0,Bitmap.Width,Bitmap.Height);
     Area := Rect(0,0,Bitmap.Width,Bitmap.Height);
-    if not Page^.pgMargins and (Info.PPgw > 0) and (Info.PPgh > 0) then
+    if not Page^.pgMargins and MatchingPaper then
     begin
       // Match the default printer's printable-area origin on the full sheet.
       Area := Rect(Round(Bitmap.Width * Info.POfx / Info.PPgw),
@@ -594,9 +612,41 @@ begin
 end;
 {$ENDIF}
 
+procedure PrintConfiguredReport(Report: TfrReport; Copies: Integer;
+  const Paper: TChequePaper; const Options: TChequePrintOptions);
+var Info: TfrPrnInfo; Page: PfrPageInfo; Area: TRect; CopyIndex: Integer;
+begin
+  ConfigureChequePrinter(Paper,Options);
+  Info := Default(TfrPrnInfo);
+  Prn.FillPrnInfo(Info);
+  CheckPhysicalPaper(Paper,Info);
+  Page := Report.EMFPages[0];
+  Page^.PrnInfo := Info;
+  Page^.Visible := True;
+  if Page^.pgMargins then
+    Area := Rect(-Info.POfx,-Info.POfy,Info.PPgw-Info.POfx,Info.PPgh-Info.POfy)
+  else
+    Area := Rect(0,0,Info.PPw,Info.PPh);
+  // LazReport's PrintPreparedReport reapplies its saved printer settings before drawing.
+  Printer.Title := '印支票';
+  try
+    Printer.BeginDoc;
+    for CopyIndex := 1 to Copies do
+    begin
+      if CopyIndex > 1 then Printer.NewPage;
+      Report.EMFPages.Draw(0,Printer.Canvas,Area);
+    end;
+    Printer.EndDoc;
+  except
+    if Printer.Printing then Printer.Abort;
+    raise;
+  end;
+end;
+
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
-  const PdfFile, PreferredPrinter: string): Boolean;
+  const PdfFile, PreferredPrinter: string; Options: PChequePrintOptions): Boolean;
 var Report: TfrReport; Copies, InitialPrinter, SelectedIndex: Integer;
+    Paper: TChequePaper; Direct: Boolean;
     {$IFNDEF WINDOWS}Dialog: TPrintDialog;{$ENDIF}
 begin
   Result := False;
@@ -604,11 +654,15 @@ begin
     raise Exception.Create('這台電腦還沒有可用的印表機。');
   Report := TfrReport.Create(nil);
   try
+    Direct := Assigned(Options) and Options^.Direct;
+    if Direct and (PreferredPrinter = '') and (PdfFile = '') then
+      raise Exception.Create('請先選擇要直接列印的印表機。');
     if Template <> '' then
     begin
       // Loading a saved layout can select the printer stored in the template.
       InitialPrinter := Printer.PrinterIndex;
       LoadLayout(Report,Template,False);
+      if Assigned(Options) and (Report.Pages.Count = 1) then Paper := ReportPaper(Report.Pages[0],Template);
       if Printer.PrinterIndex <> InitialPrinter then Printer.PrinterIndex := InitialPrinter;
     end;
 
@@ -621,21 +675,24 @@ begin
         if SelectedIndex < 0 then raise Exception.Create('目前選用的印表機已不在清單中。請重新選擇。');
         if Printer.PrinterIndex <> SelectedIndex then Printer.PrinterIndex := SelectedIndex;
       end;
-      {$IFDEF WINDOWS}
-      if not SelectWindowsPrinter(OwnerWindow,Copies) then Exit;
-      {$ELSE}
-      Dialog := TPrintDialog.Create(nil);
-      try
-        Dialog.MinPage := 1;
-        Dialog.MaxPage := 1;
-        Dialog.FromPage := 1;
-        Dialog.ToPage := 1;
-        Dialog.Copies := 1;
-        {$IFDEF LINUX}Dialog.Title := '列印';{$ENDIF}
-        if not Dialog.Execute then Exit;
-        Copies := Dialog.Copies;
-      finally Dialog.Free; end;
-      {$ENDIF}
+      if not Direct then
+      begin
+        {$IFDEF WINDOWS}
+        if not SelectWindowsPrinter(OwnerWindow,Copies) then Exit;
+        {$ELSE}
+        Dialog := TPrintDialog.Create(nil);
+        try
+          Dialog.MinPage := 1;
+          Dialog.MaxPage := 1;
+          Dialog.FromPage := 1;
+          Dialog.ToPage := 1;
+          Dialog.Copies := 1;
+          {$IFDEF LINUX}Dialog.Title := '列印';{$ENDIF}
+          if not Dialog.Execute then Exit;
+          Copies := Dialog.Copies;
+        finally Dialog.Free; end;
+        {$ENDIF}
+      end;
     end
     else
     begin
@@ -644,12 +701,19 @@ begin
       Printer.PrinterIndex := SelectedIndex;
     end;
 
+    if Assigned(Options) and (Options^.Media <> '') and (PdfFile = '') and (PreferredPrinter <> Printer.PrinterName) then
+      raise Exception.Create('目前的紙張類型屬於另一台印表機。請在預覽中切換印表機後再選紙張。');
     Prn.Printer := Printer;
     if Template = '' then LoadLayout(Report,Template,False);
     PrepareLoadedCheque(Report,Entry);
     if PdfFile <> '' then Printer.FileName := PdfFile;
     try
-      Report.PrintPreparedReport('1',Copies);
+      if Assigned(Options) then
+      begin
+        if Template = '' then Paper := ReportPaper(Report.Pages[0],Template);
+        PrintConfiguredReport(Report,Copies,Paper,Options^);
+      end
+      else Report.PrintPreparedReport('1',Copies);
       Result := True;
     finally
       if PdfFile <> '' then Printer.FileName := '';
@@ -657,19 +721,109 @@ begin
   finally Report.Free; end;
 end;
 
-procedure DesignCheque(const Template: string);
-var Report: TfrReport;
+function FitA4Scan(Page: TfrPage; ScanWidth, ScanHeight: Integer; Placement: PScanPlacement): TRect;
+var Scale, ScaleX, ScaleY: Double; PaperWidth, PaperHeight, Width, Height: Integer;
+begin
+  if Page.pgSize <> 9 then
+    raise Exception.Create('請先在版型設計器將紙張設為 A4，再載入掃描圖。');
+  PaperWidth := 210;
+  PaperHeight := 297;
+  if Page.Orientation = poLandscape then
+  begin
+    PaperWidth := 297;
+    PaperHeight := 210;
+  end;
+
+  ScaleX := Page.PrnInfo.PgW / PaperWidth;
+  ScaleY := Page.PrnInfo.PgH / PaperHeight;
+  if Assigned(Placement) then
+  begin
+    with Placement^ do
+    begin
+      if (WidthMm <= 0) or (HeightMm <= 0) or (CenterMm < 0) or (CenterMm > WidthMm) or (TopMm < 0) then
+        raise Exception.Create('掃描圖的定位數值無效，請重新輸入票邊或支票尺寸。');
+      if (WidthMm > PaperWidth + 0.01) or (TopMm + HeightMm > PaperHeight + 0.01) then
+        raise Exception.Create('掃描圖超過這個 A4 版型。請確認掃描圖方向和支票尺寸。');
+      // Move the cheque center to the A4 center without changing the image scale or top offset.
+      Exit(Bounds(Round((PaperWidth / 2 - CenterMm) * ScaleX),Round(TopMm * ScaleY),
+        Max(1,Round(WidthMm * ScaleX)),Max(1,Round(HeightMm * ScaleY))));
+    end;
+  end;
+
+  Scale := Min(PaperWidth / ScanWidth, PaperHeight / ScanHeight);
+  Width := Max(1,Round(ScanWidth * Scale * ScaleX));
+  Height := Max(1,Round(ScanHeight * Scale * ScaleY));
+  Result := Bounds((Page.PrnInfo.PgW - Width) div 2,(Page.PrnInfo.PgH - Height) div 2,Width,Height);
+end;
+
+constructor TScanGuide.Create(Page: TfrPage; Scan: TJPEGImage; Placement: PScanPlacement);
+var Area: TRect;
+begin
+  Area := FitA4Scan(Page,Scan.Width,Scan.Height,Placement);
+  inherited Create(nil);
+  // LazReport skips child objects when saving, copying, or preparing a report.
+  FDesignOptions := [doChildComponent,doUndoDisable];
+  Name := 'A4ScanGuide';
+  Restrictions := [lrrDontModify,lrrDontMove,lrrDontSize,lrrDontDelete];
+  Visible := False;
+  Stretched := True;
+  Picture.Assign(Scan);
+  SetBounds(Area.Left,Area.Top,Area.Right-Area.Left,Area.Bottom-Area.Top);
+  Page.Objects.Insert(0,Self);
+end;
+
+procedure TScanGuide.Draw(ACanvas: TCanvas);
+begin
+  if DocMode = dmDesigning then inherited Draw(ACanvas);
+end;
+
+function TScanGuide.PointInView(AX, AY: Integer): Boolean;
+begin
+  Result := False;
+end;
+
+function TScanGuide.FindAlignSide(const Vert: Boolean; const Value: Integer; out Found: Integer): Boolean;
+begin
+  Found := 0;
+  Result := False;
+end;
+
+procedure DesignCheque(const Template, ScanFile: string; Placement: PScanPlacement);
+var Report: TfrReport; Scan: TJPEGImage; Guide: TScanGuide; I: Integer;
 begin
   Report := TfrReport.Create(nil);
+  Scan := nil;
+  Guide := nil;
   try
+    if ScanFile <> '' then
+    begin
+      Scan := TJPEGImage.Create;
+      try
+        Scan.LoadFromFile(ScanFile);
+        if (Scan.Width <= 0) or (Scan.Height <= 0) then raise Exception.Create('Empty JPEG');
+      except
+        raise Exception.Create('無法讀取這張掃描圖。請選擇有效的 JPG 檔案。');
+      end;
+    end;
     if not FileExistsUTF8(Template) then
     begin
       LoadLayout(Report,'',True);
       Report.SaveToFile(Template);
     end;
     Report.LoadFromFile(Template);
+    if Assigned(Scan) then
+    begin
+      if Report.Pages.Count <> 1 then raise Exception.Create('請選擇單頁 A4 版型。');
+      Guide := TScanGuide.Create(Report.Pages[0],Scan,Placement);
+    end;
     Report.DesignReport;
   finally
+    if Assigned(Guide) then
+    begin
+      for I := 0 to Report.Pages.Count-1 do Report.Pages[I].Objects.Remove(Guide);
+      Guide.Free;
+    end;
+    Scan.Free;
     Report.Free;
   end;
 end;

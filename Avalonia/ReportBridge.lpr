@@ -3,7 +3,7 @@ program ReportBridge;
 {$apptype GUI}
 uses {$IFDEF WINDOWS}Windows, WinSpool,{$ENDIF}
   Interfaces, Forms, Classes, SysUtils, fpjson, jsonparser, Printers,
-  ChequeData, ChequeReport, ReportLanguage, LazUTF8;
+  ChequeData, ChequeReport, ChequePrinter, ReportLanguage, LazUTF8;
 {$R *.res}
 
 function DefaultPrinterName: string;
@@ -26,6 +26,13 @@ end;
 
 var
   Request, Reply, Extra: TJSONObject;
+  PlacementInput: TJSONData;
+  Placement: TScanPlacement;
+  SettingsInput: TJSONData;
+  Settings: TChequePrintOptions;
+  PrintOptions: PChequePrintOptions;
+  Paper: TChequePaper;
+  Medium: TPrinterMedium;
   Fields: TJSONArray;
   Field: TReportInput;
   PreviewFields: TPreviewFields;
@@ -57,6 +64,16 @@ begin
             for I := 0 to Printer.Printers.Count-1 do Fields.Add(Printer.Printers[I]);
             Reply.Add('defaultPrinter',DefaultPrinterName);
           end;
+        'printer-media':
+          begin
+            I := Printer.Printers.IndexOf(Request.Get('preferredPrinter',''));
+            if I < 0 then raise Exception.Create('目前選用的印表機已不在清單中。請重新選擇。');
+            Printer.PrinterIndex := I;
+            Fields := TJSONArray.Create;
+            Reply.Add('media',Fields);
+            for Medium in ReadPrinterMedia do
+              Fields.Add(TJSONObject.Create(['key',Medium.Key,'label',Medium.LabelText]));
+          end;
         'inputs':
           begin
             Fields := TJSONArray.Create;
@@ -65,7 +82,20 @@ begin
               Fields.Add(TJSONObject.Create(['key',Field.Key,'label',Field.LabelText,'kind',Ord(Field.Kind)]));
           end;
         'copy': CopyChequeTemplate(Layout,Destination);
-        'design': DesignCheque(Layout);
+        'design':
+          begin
+            PlacementInput := Request.Find('scanPlacement');
+            if PlacementInput is TJSONObject then
+              with TJSONObject(PlacementInput) do
+              begin
+                Placement.WidthMm := Get('widthMm',0.0);
+                Placement.HeightMm := Get('heightMm',0.0);
+                Placement.CenterMm := Get('centerMm',0.0);
+                Placement.TopMm := Get('topMm',0.0);
+                DesignCheque(Layout,Request.Get('designScan',''),@Placement);
+              end
+            else DesignCheque(Layout,Request.Get('designScan',''));
+          end;
         'preview', 'prepare-preview', 'print', 'verify':
           begin
             Entry := Default(TCheque);
@@ -83,16 +113,29 @@ begin
               'verify': VerifyReport(Layout,Destination,Entry);
               'print':
                 begin
+                  PrintOptions := nil;
+                  SettingsInput := Request.Find('printSettings');
+                  if SettingsInput is TJSONObject then
+                    with TJSONObject(SettingsInput) do
+                    begin
+                      Settings.Direct := Get('direct',False);
+                      Settings.Color := Get('color','');
+                      Settings.Media := Get('media','');
+                      PrintOptions := @Settings;
+                    end;
                   Printed := PrintCheque(Layout,Entry,Request.Get('ownerWindow',Int64(0)),Destination,
-                    Request.Get('preferredPrinter',''));
+                    Request.Get('preferredPrinter',''),PrintOptions);
                   Reply.Add('printed',Printed);
                   if Printed then Reply.Add('printer',Printer.PrinterName);
                 end;
               'prepare-preview':
                 begin
-                  PreparePrintPreview(Layout,Destination,Entry,Width,Height,PreviewFields);
+                  PreparePrintPreview(Layout,Destination,Entry,Width,Height,Paper,PreviewFields);
                   Reply.Add('width',Width);
                   Reply.Add('height',Height);
+                  Reply.Add('paperCode',Paper.Code);
+                  Reply.Add('width10',Paper.Width10);
+                  Reply.Add('height10',Paper.Height10);
                   Fields := TJSONArray.Create;
                   Reply.Add('fields',Fields);
                   for PreviewField in PreviewFields do

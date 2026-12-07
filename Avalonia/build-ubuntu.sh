@@ -13,12 +13,14 @@ lazbuild=("$lazarus_dir/lazbuild" "--lazarusdir=$lazarus_dir" "--pcp=$settings" 
 "${lazbuild[@]}" --add-package-link "$lazarus_dir/components/lazreport/source/lazreport.lpk"
 "${lazbuild[@]}" --quiet "$source_dir/Avalonia/ReportBridge.lpi"
 chmod +x "$source_dir/Avalonia/bin/ReportBridge"
+cp -r "$source_dir/languages" "$source_dir/Avalonia/bin/"
 
 dotnet publish "$source_dir/Avalonia/ChequeWorkbench.Avalonia.csproj" -c Release -r linux-x64 \
     --self-contained -o "$package_dir" -p:AssemblyName="$package_name" \
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
 
 install -m 0755 "$source_dir/Avalonia/bin/ReportBridge" "$package_dir/ReportBridge"
+cp -r "$source_dir/languages" "$package_dir/"
 cp "$source_dir/LICENSE" "$package_dir/"
 cp -r "$source_dir/licenses" "$package_dir/"
 cp "$source_dir/Avalonia/README.md" "$package_dir/README.md"

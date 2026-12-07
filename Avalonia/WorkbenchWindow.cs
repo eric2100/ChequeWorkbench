@@ -22,10 +22,13 @@ internal sealed partial class WorkbenchWindow : Window
     private readonly string folder;
     private readonly string? previousFolder;
     private string Library => Path.Combine(folder, "templates");
+    private string ArchivedLibrary => Path.Combine(Library, PortableData.ArchivedTemplates);
     private string Coop => Path.Combine(folder, "cheque.lrf");
     private ChequeStore store = null!;
     private Cheque current = new();
     private string layout = "";
+    private bool IsArchivedLayout => Path.GetDirectoryName(layout) == ArchivedLibrary;
+    private bool CanDeleteTemplate => current.TemplateId.Length != 0 && layout.Length != 0 && !IsArchivedLayout;
     private readonly Dictionary<ReportField, (Control Control, string Original)> inputs = new();
     private readonly ComboBox templates = new();
     private readonly StackPanel fields = new();
@@ -194,9 +197,17 @@ internal sealed partial class WorkbenchWindow : Window
                     .Select(file => Path.GetFileNameWithoutExtension(file))
                     .Where(name => !name.Equals(ChequeStore.DefaultTemplate, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(name => name, StringComparer.CurrentCulture)).ToArray();
-            templates.SelectedItem = DisplayName(current.TemplateId);
+            UpdateTemplateSelection();
         }
         finally { loading = false; }
+    }
+
+    private void UpdateTemplateSelection()
+    {
+        var name = DisplayName(current.TemplateId);
+        templates.PlaceholderText = IsArchivedLayout ? $"{name}（已刪除）" : "";
+        templates.SelectedItem = IsArchivedLayout ? null : name;
+        deleteTemplate.IsEnabled = CanDeleteTemplate;
     }
 
     private string LayoutFor(string id)
@@ -205,9 +216,10 @@ internal sealed partial class WorkbenchWindow : Window
         if (Path.GetFileName(id) != id || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidOperationException("紀錄中的版型名稱無效。");
         var path = Path.Combine(Library, id + ".lrf");
-        if (!File.Exists(path))
-            throw new InvalidOperationException($"找不到版型「{id}」。請重新匯入同名的 .lrf 檔案。");
-        return path;
+        if (File.Exists(path)) return path;
+        var archived = Path.Combine(ArchivedLibrary, id + ".lrf");
+        if (File.Exists(archived)) return archived;
+        throw new InvalidOperationException($"找不到版型「{id}」。請重新匯入同名的 .lrf 檔案。");
     }
 
     private async Task Select(Cheque entry)
@@ -227,7 +239,7 @@ internal sealed partial class WorkbenchWindow : Window
         finally
         {
             loading = true;
-            templates.SelectedItem = DisplayName(current.TemplateId);
+            UpdateTemplateSelection();
             loading = false;
         }
     }
@@ -239,7 +251,7 @@ internal sealed partial class WorkbenchWindow : Window
         {
             current = entry;
             layout = path;
-            templates.SelectedItem = DisplayName(entry.TemplateId);
+            UpdateTemplateSelection();
             editTitle.Text = entry.Id == 0 ? "新增支票" : $"編輯支票 #{entry.Id}";
             fields.Children.Clear();
             inputs.Clear();
@@ -492,7 +504,8 @@ internal sealed partial class WorkbenchWindow : Window
     private async Task New()
     {
         if (!await CanDiscard()) return;
-        ShowEntry(new Cheque { TemplateId = current.TemplateId }, layout, inputs.Keys.ToArray());
+        if (IsArchivedLayout) await Select(new Cheque());
+        else ShowEntry(new Cheque { TemplateId = current.TemplateId }, layout, inputs.Keys.ToArray());
         global::Avalonia.Threading.Dispatcher.UIThread.Post(FocusEditor);
         Status("新增支票。");
     }
@@ -552,7 +565,7 @@ internal sealed partial class WorkbenchWindow : Window
             var catalog = await printers;
             using var bitmap = new Bitmap(image);
             var preview = new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap, catalog, selectedPrinter,
-                (owner, printer) => ReportClient.Print(previewLayout, entry, owner, printer));
+                (owner, printer, settings) => ReportClient.Print(previewLayout, entry, owner, printer, settings));
             await preview.ShowDialog(this);
             if (preview.SelectedPrinter is { } printer) selectedPrinter = printer;
             Status("");
@@ -629,16 +642,65 @@ internal sealed partial class WorkbenchWindow : Window
         var destination = Path.Combine(Library, name + ".lrf");
         if (name.Equals(ChequeStore.DefaultTemplate, StringComparison.OrdinalIgnoreCase) || File.Exists(destination))
             throw new InvalidOperationException("這個名稱已有版型使用，請換個名稱。");
+        if (File.Exists(Path.Combine(ArchivedLibrary, name + ".lrf")))
+            throw new InvalidOperationException("同名版型已保留供舊紀錄使用，請換個名稱。");
         return destination;
     }
 
-    private async Task Design()
+    private async Task DeleteTemplate()
+    {
+        if (!CanDeleteTemplate || !await CanDiscard()) return;
+        var name = current.TemplateId;
+        if (!await Ask("刪除銀行版型", $"要刪除「{name}」嗎？已儲存的支票仍可使用這個版型補印。", "刪除", "取消")) return;
+
+        var defaultLayout = LayoutFor("");
+        ReportField[] definitions;
+        try { definitions = await ReportClient.Inputs(defaultLayout); }
+        catch (InvalidOperationException) when (defaultLayout.Length > 0)
+        {
+            defaultLayout = "";
+            definitions = await ReportClient.Inputs(defaultLayout);
+        }
+
+        Directory.CreateDirectory(ArchivedLibrary);
+        File.Move(layout, Path.Combine(ArchivedLibrary, name + ".lrf"));
+        ShowEntry(new Cheque(), defaultLayout, definitions);
+        ListTemplates();
+        Status($"已從銀行版型清單移除「{name}」。");
+    }
+
+    private Task Design() => OpenDesigner(null);
+
+    private async Task DesignWithScan()
+    {
+        var images = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "選擇 A4 掃描圖",
+            FileTypeFilter = [new FilePickerFileType("JPEG 掃描圖") { Patterns = ["*.jpg", "*.jpeg", "*.JPG", "*.JPEG"] }]
+        });
+        if (images.Count == 0) return;
+        var image = images[0].TryGetLocalPath()
+            ?? throw new InvalidOperationException("請選擇已下載到這台電腦的 JPG 檔案。");
+        Bitmap scan;
+        try { scan = new Bitmap(image); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException)
+        {
+            throw new InvalidOperationException("無法讀取這張掃描圖。請選擇有效的 JPG 檔案。", error);
+        }
+        using (scan)
+        {
+            var placement = await new ScanAlignmentWindow(scan).ShowDialog<ScanPlacement?>(this);
+            if (placement is not null) await OpenDesigner(image, placement);
+        }
+    }
+
+    private async Task OpenDesigner(string? scan, ScanPlacement? placement = null)
     {
         if (!await CanDiscard()) return;
         if (current.TemplateId.Length == 0 && layout.Length == 0 && File.Exists(Coop))
             throw new InvalidOperationException("請先修復合作金庫的自訂版型 cheque.lrf，再調整版型。");
         var path = current.TemplateId.Length == 0 ? Coop : LayoutFor(current.TemplateId);
-        await ReportClient.Run("design", path);
+        await ReportClient.Run("design", path, designScan: scan, scanPlacement: placement);
         await Select(current);
     }
 

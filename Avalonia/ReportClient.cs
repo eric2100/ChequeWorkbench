@@ -11,8 +11,10 @@ namespace ChequeWorkbench.Avalonia;
 internal enum FieldKind { ChequeDate, Payee, Amount, Words, StubDate, StubPayee, Memo, Text, Date }
 internal sealed record ReportField(string Key, string Label, FieldKind Kind);
 internal sealed record PreviewField(string Label, string Value);
-internal sealed record PreviewPage(int Width, int Height, PreviewField[] Fields);
+internal sealed record PreviewPage(int Width, int Height, int PaperCode, int Width10, int Height10, PreviewField[] Fields);
 internal sealed record PrinterCatalog(string[] Printers, string DefaultPrinter);
+internal sealed record PrinterMedium(string Key, string Label);
+internal sealed record PrintSettings(bool Direct, string Color, string Media);
 internal sealed record PrintResult(bool Printed, string? Printer);
 
 internal static class ReportClient
@@ -30,7 +32,8 @@ internal static class ReportClient
     }
 
     public static async Task<JsonElement> Run(string operation, string layout, Cheque? cheque = null,
-        string destination = "", long ownerWindow = 0, string? preferredPrinter = null, TimeSpan? timeout = null)
+        string destination = "", long ownerWindow = 0, string? preferredPrinter = null, TimeSpan? timeout = null,
+        string? designScan = null, ScanPlacement? scanPlacement = null, PrintSettings? printSettings = null)
     {
         cheque ??= new();
         var folder = Directory.CreateTempSubdirectory("ChequeReport-");
@@ -52,7 +55,9 @@ internal static class ReportClient
             var response = Path.Combine(folder.FullName, "response.json");
             await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new
             {
-                operation, layout, destination, ownerWindow, preferredPrinter = preferredPrinter ?? "", cheque.StubDate, cheque.ChequeDate,
+                operation, layout, destination, ownerWindow, preferredPrinter = preferredPrinter ?? "",
+                designScan = designScan ?? "", scanPlacement, printSettings,
+                cheque.StubDate, cheque.ChequeDate,
                 cheque.StubPayee, cheque.Payee, cheque.Memo, cheque.Amount, cheque.AmountWords, cheque.Extra
             }, Json));
             var start = new ProcessStartInfo(bridge);
@@ -91,9 +96,17 @@ internal static class ReportClient
         return reply.Deserialize<PrinterCatalog>(Json) ?? throw new InvalidOperationException("無法讀取印表機清單。");
     }
 
-    public static async Task<PrintResult> Print(string layout, Cheque entry, IntPtr ownerWindow, string? preferredPrinter)
+    public static async Task<PrinterMedium[]> GetPrinterMedia(string printer)
     {
-        var reply = await Run("print", layout, entry, ownerWindow: ownerWindow.ToInt64(), preferredPrinter: preferredPrinter);
+        var reply = await Run("printer-media", "", preferredPrinter: printer, timeout: TimeSpan.FromSeconds(8));
+        return reply.GetProperty("media").Deserialize<PrinterMedium[]>(Json)!;
+    }
+
+    public static async Task<PrintResult> Print(string layout, Cheque entry, IntPtr ownerWindow, string? preferredPrinter,
+        PrintSettings? settings = null)
+    {
+        var reply = await Run("print", layout, entry, ownerWindow: ownerWindow.ToInt64(), preferredPrinter: preferredPrinter,
+            printSettings: settings);
         return reply.Deserialize<PrintResult>(Json) ?? throw new InvalidOperationException("無法讀取列印結果。");
     }
 }

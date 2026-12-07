@@ -1,0 +1,323 @@
+unit ChequePrinter;
+
+{$mode objfpc}{$H+}{$codepage utf8}
+
+interface
+
+uses Printers, LR_Class;
+
+type
+  TChequePaper = record
+    Code, Width10, Height10: Integer;
+    Orientation: TPrinterOrientation;
+  end;
+  TChequePrintOptions = record
+    Direct: Boolean;
+    Color, Media: string;
+  end;
+  PChequePrintOptions = ^TChequePrintOptions;
+  TPrinterMedium = record
+    Key, LabelText: string;
+  end;
+  TPrinterMedia = array of TPrinterMedium;
+
+function ReportPaper(Page: TfrPage; const Template: string): TChequePaper;
+function ReadPrinterMedia: TPrinterMedia;
+procedure ConfigureChequePrinter(const Paper: TChequePaper; const Options: TChequePrintOptions);
+procedure CheckPhysicalPaper(const Paper: TChequePaper; const Info: TfrPrnInfo);
+
+implementation
+
+uses SysUtils, Classes, LR_Prntr, LazUTF8
+  {$IFDEF WINDOWS}, Windows, OSPrinters, WinUtilPrn{$ENDIF}
+  {$IFDEF LINUX}, Types, OSPrinters{$ENDIF};
+
+function ReportPaper(Page: TfrPage; const Template: string): TChequePaper;
+const PagePath = 'LazReport/Pages/Page1/';
+var Config: TLrXMLConfig; Width, Height: Integer; Units: TlrPaperUnits;
+begin
+  Result.Code := Page.pgSize;
+  Result.Orientation := Page.Orientation;
+  Width := Page.Width;
+  Height := Page.Height;
+  Units := puPoints;
+  if Prn.UseVirtualPrinter then Units := puTenthsMM;
+  if SameText(ExtractFileExt(Template),'.lrf') then
+  begin
+    // LazReport can replace the loaded page dimensions with the current driver's dimensions.
+    Config := TLrXMLConfig.Create(nil);
+    try
+      Config.Filename := UTF8ToSys(Template);
+      Result.Code := Config.GetValue(PagePath+'PgSize/Value',Result.Code);
+      Width := Config.GetValue(PagePath+'Width/Value',Width);
+      Height := Config.GetValue(PagePath+'Height/Value',Height);
+      if Config.GetValue('LazReport/Pages/PrintToDefault/Value',False) then Units := puTenthsMM
+      else Units := puPoints;
+    finally Config.Free; end;
+  end;
+  if Result.Code = 9 then
+  begin
+    if Result.Orientation = poLandscape then
+    begin
+      Result.Width10 := 2970;
+      Result.Height10 := 2100;
+    end
+    else
+    begin
+      Result.Width10 := 2100;
+      Result.Height10 := 2970;
+    end;
+  end
+  else if Units = puTenthsMM then
+  begin
+    Result.Width10 := Width;
+    Result.Height10 := Height;
+  end
+  else
+  begin
+    Result.Width10 := Round(Width * 254 / 72);
+    Result.Height10 := Round(Height * 254 / 72);
+  end;
+end;
+
+procedure AddMedium(var Choices: TPrinterMedia; const Key, LabelText: string);
+var Choice: TPrinterMedium; Index: Integer;
+begin
+  if LabelText = '' then Exit;
+  for Choice in Choices do
+    if Choice.Key = Key then Exit;
+  Index := Length(Choices);
+  SetLength(Choices,Index+1);
+  Choices[Index].Key := Key;
+  Choices[Index].LabelText := LabelText;
+end;
+
+{$IFDEF WINDOWS}
+function ReadPrinterMedia: TPrinterMedia;
+const MediaNames = 34; MediaCodes = 35;
+type TMediaName = array[0..63] of WideChar;
+var Device: TPrinterDevice; Name, Port, Medium: UnicodeString; Names: array of TMediaName; Codes: array of DWORD;
+    Count, I, J: Integer;
+begin
+  Result := nil;
+  if Printer.PrinterIndex < 0 then Exit;
+  Device := TPrinterDevice(Printer.Printers.Objects[Printer.PrinterIndex]);
+  Name := UTF8Decode(Device.Name);
+  Port := UTF8Decode(Device.Port);
+  Count := DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),MediaNames,nil,Device.DevModeW);
+  if (Count < 1) or (Count > 4096) then Exit;
+  if DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),MediaCodes,nil,Device.DevModeW) <> Count then Exit;
+  SetLength(Names,Count);
+  SetLength(Codes,Count);
+  if DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),MediaNames,PWideChar(@Names[0]),Device.DevModeW) <> Count then Exit;
+  if DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),MediaCodes,PWideChar(@Codes[0]),Device.DevModeW) <> Count then Exit;
+  for I := 0 to Count-1 do
+  begin
+    J := 0;
+    while (J < 64) and (Names[I][J] <> #0) do Inc(J);
+    SetString(Medium,PWideChar(@Names[I][0]),J);
+    AddMedium(Result,IntToStr(Codes[I]),UTF8Encode(Medium));
+  end;
+end;
+
+procedure ConfigureWindows(const Paper: TChequePaper; const Options: TChequePrintOptions; Custom: Boolean);
+var Device: TPrinterDevice; Mode, Accepted: PDeviceModeW; Name, Port: UnicodeString;
+    Handle: THandle; PhysicalWidth, PhysicalHeight, Color, MinSize, MaxSize: Integer; Media: DWORD; DC: HDC;
+    Choice: TPrinterMedium; HasMedia: Boolean;
+begin
+  // Loading a custom template leaves a cached paper rectangle in LCL.
+  // Read the real device rectangle after applying the driver settings.
+  if Custom then Printer.PaperSize.PaperName := Printer.PaperSize.DefaultPaperName;
+  Device := TPrinterDevice(Printer.Printers.Objects[Printer.PrinterIndex]);
+  Mode := Device.DevModeW;
+  if Mode = nil then raise Exception.Create('無法讀取這台印表機的列印設定。');
+  Name := UTF8Decode(Device.Name);
+  Port := UTF8Decode(Device.Port);
+  if Custom then
+  begin
+    PhysicalWidth := Paper.Width10;
+    PhysicalHeight := Paper.Height10;
+    if Paper.Orientation = poLandscape then
+    begin
+      PhysicalWidth := Paper.Height10;
+      PhysicalHeight := Paper.Width10;
+    end;
+    MinSize := DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),DC_MINEXTENT,nil,Mode);
+    MaxSize := DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),DC_MAXEXTENT,nil,Mode);
+    if ((MinSize > 0) and ((PhysicalWidth < LoWord(MinSize)) or (PhysicalHeight < HiWord(MinSize))))
+      or ((MaxSize > 0) and ((PhysicalWidth > LoWord(MaxSize)) or (PhysicalHeight > HiWord(MaxSize)))) then
+      raise Exception.CreateFmt('報表的自訂紙張 %.1f × %.1f mm 超出這台印表機支援的範圍。',
+        [Paper.Width10/10,Paper.Height10/10]);
+    Mode^.dmFields := (Mode^.dmFields and not DM_FORMNAME) or DM_PAPERSIZE or DM_PAPERWIDTH or DM_PAPERLENGTH;
+    Mode^.dmPaperSize := 0;
+    Mode^.dmPaperWidth := PhysicalWidth;
+    Mode^.dmPaperLength := PhysicalHeight;
+  end
+  else Mode^.dmFields := Mode^.dmFields and not (DM_PAPERWIDTH or DM_PAPERLENGTH);
+  Color := 0;
+  if Options.Color = 'color' then Color := DMCOLOR_COLOR;
+  if Options.Color = 'mono' then Color := DMCOLOR_MONOCHROME;
+  if Color <> 0 then
+  begin
+    if (Mode^.dmFields and DM_COLOR = 0) then
+    begin
+      if Color = DMCOLOR_COLOR then raise Exception.Create('這台印表機未提供彩色設定。');
+      Color := 0;
+    end
+    else Mode^.dmColor := Color;
+  end;
+  Media := 0;
+  HasMedia := False;
+  if Options.Media <> '' then
+  begin
+    for Choice in ReadPrinterMedia do
+      if Choice.Key = Options.Media then
+      begin
+        Media := StrToDWord(Choice.Key);
+        HasMedia := True;
+        Break;
+      end;
+    if not HasMedia then raise Exception.Create('這台印表機未提供所選紙張類型。');
+    Mode^.dmFields := Mode^.dmFields or DM_MEDIATYPE;
+    Mode^.dmMediaType := Media;
+  end;
+
+  if not WinUtilPrn.OpenPrinterW(PWideChar(Name),@Handle,nil) then RaiseLastOSError;
+  try
+    GetMem(Accepted,Device.DevModeSize);
+    try
+      if WinUtilPrn.DocumentPropertiesW(0,Handle,PWideChar(Name),Accepted,Mode,DM_IN_BUFFER or DM_OUT_BUFFER) <> IDOK then
+        raise Exception.Create('印表機拒絕所選的紙張或列印設定。');
+      if Accepted^.dmSize+Accepted^.dmDriverExtra <> Device.DevModeSize then
+        raise Exception.Create('無法確認印表機套用的列印設定。');
+      if Custom and ((Accepted^.dmPaperWidth <> PhysicalWidth) or (Accepted^.dmPaperLength <> PhysicalHeight)
+        or (Accepted^.dmFields and (DM_PAPERWIDTH or DM_PAPERLENGTH) <> (DM_PAPERWIDTH or DM_PAPERLENGTH))) then
+        raise Exception.Create('印表機未接受報表的自訂紙張尺寸。');
+      if (Color <> 0) and (Accepted^.dmColor <> Color) then raise Exception.Create('印表機拒絕所選的色彩模式。');
+      if HasMedia and (Accepted^.dmMediaType <> Media) then raise Exception.Create('印表機拒絕所選的紙張類型。');
+      Move(Accepted^,Mode^,Device.DevModeSize);
+      DC := WinUtilPrn.CreateDCW(PWideChar(UnicodeString('WINSPOOL')),PWideChar(Name),nil,Mode);
+      if DC=0 then RaiseLastOSError;
+      TWinPrinter(Printer).Handle := DC;
+    finally FreeMem(Accepted); end;
+  finally WinUtilPrn.ClosePrinter(Handle); end;
+end;
+{$ENDIF}
+
+{$IFDEF LINUX}
+type TCupsAccess = class(TCUPSPrinter);
+
+function ReadPrinterMedia: TPrinterMedia;
+var Cups: TCupsAccess; Labels, Names: TStringList; I: Integer;
+begin
+  Result := nil;
+  Cups := TCupsAccess(Printer);
+  Labels := TStringList.Create;
+  Names := TStringList.Create;
+  try
+    Cups.EnumPPDChoice(Labels,'MediaType',Names);
+    for I := 0 to Names.Count-1 do AddMedium(Result,'MediaType:'+Names[I],Labels[I]);
+    if Length(Result) = 0 then
+    begin
+      Cups.GetEnumAttributeString('media-type-supported',Names);
+      for I := 0 to Names.Count-1 do
+        AddMedium(Result,'media-type:'+Names[I],Names[I]);
+    end;
+  finally
+    Names.Free;
+    Labels.Free;
+  end;
+end;
+
+procedure ConfigureCups(const Paper: TChequePaper; const Options: TChequePrintOptions; Custom: Boolean);
+var Cups: TCupsAccess; Rects: TPaperRect; OptionsList: TStringList; Separator: Integer;
+    Choice: TPrinterMedium;
+    Width10, Height10: Integer;
+    WidthPt, HeightPt: Double;
+begin
+  Cups := TCupsAccess(Printer);
+  if Custom then
+  begin
+    Width10 := Paper.Width10;
+    Height10 := Paper.Height10;
+    if Paper.Orientation = poLandscape then
+    begin
+      Width10 := Paper.Height10;
+      Height10 := Paper.Width10;
+    end;
+    WidthPt := Width10 * 72 / 254;
+    HeightPt := Height10 * 72 / 254;
+    if (Cups.CupsPPD = nil) or (Cups.CupsPPD^.variable_sizes = 0)
+      or (WidthPt < Cups.CupsPPD^.custom_min[0]) or (HeightPt < Cups.CupsPPD^.custom_min[1])
+      or (WidthPt > Cups.CupsPPD^.custom_max[0]) or (HeightPt > Cups.CupsPPD^.custom_max[1]) then
+      raise Exception.Create('這台印表機未提供這個自訂紙張尺寸。');
+    Rects.PhysicalRect := Bounds(0,0,Round(Paper.Width10 * Printer.XDPI / 254),Round(Paper.Height10 * Printer.YDPI / 254));
+    Rects.WorkRect := Rects.PhysicalRect;
+    Printer.PaperSize.PaperRect := Rects;
+  end;
+  OptionsList := TStringList.Create;
+  try
+    if Options.Color <> '' then
+    begin
+      Cups.GetEnumAttributeString('print-color-mode-supported',OptionsList);
+      if Options.Color = 'mono' then
+      begin
+        if OptionsList.IndexOf('monochrome') >= 0 then Cups.cupsAddOption('print-color-mode','monochrome')
+        else if OptionsList.IndexOf('color') >= 0 then raise Exception.Create('這台印表機未提供黑白設定。')
+        else Cups.cupsAddOption('print-color-mode','monochrome');
+      end
+      else if Options.Color = 'color' then
+      begin
+        if (OptionsList.Count <> 0) and (OptionsList.IndexOf('color') < 0) then
+          raise Exception.Create('這台印表機未提供彩色設定。');
+        Cups.cupsAddOption('print-color-mode','color');
+      end;
+    end;
+    if Custom then Cups.cupsAddOption('PageSize',Format('Custom.%d.%dx%d.%dmm',
+      [Width10 div 10, Width10 mod 10, Height10 div 10, Height10 mod 10]));
+    if Options.Media <> '' then
+    begin
+      for Choice in ReadPrinterMedia do
+        if Choice.Key = Options.Media then
+        begin
+          Separator := Pos(':',Choice.Key);
+          Cups.cupsAddOption(Copy(Choice.Key,1,Separator-1),Copy(Choice.Key,Separator+1,MaxInt));
+          Exit;
+        end;
+      raise Exception.Create('這台印表機未提供所選紙張類型。');
+    end;
+  finally
+    OptionsList.Free;
+  end;
+end;
+{$ENDIF}
+
+procedure ConfigureChequePrinter(const Paper: TChequePaper; const Options: TChequePrintOptions);
+var Custom: Boolean; I: Integer;
+begin
+  if (Paper.Width10 <= 0) or (Paper.Height10 <= 0) or (Paper.Width10 > 7000) or (Paper.Height10 > 7000) then
+    raise Exception.Create('報表紙張尺寸無效。');
+  Printer.Copies := 1;
+  Printer.Orientation := Paper.Orientation;
+  Custom := True;
+  if (Paper.Code > 0) and (Paper.Code < 119) then
+    for I := 0 to Prn.PaperSizesNum-1 do
+      if Prn.PaperSizes[I] = Paper.Code then
+      begin
+        Printer.PaperSize.PaperName := Prn.PaperNames[I];
+        Custom := False;
+        Break;
+      end;
+  {$IFDEF WINDOWS}ConfigureWindows(Paper,Options,Custom);{$ENDIF}
+  {$IFDEF LINUX}ConfigureCups(Paper,Options,Custom);{$ENDIF}
+end;
+
+procedure CheckPhysicalPaper(const Paper: TChequePaper; const Info: TfrPrnInfo);
+begin
+  if (Info.ResX <= 0) or (Info.ResY <= 0) or (Info.PPgw <= 0) or (Info.PPgh <= 0)
+    or (Abs(Info.PPgw * 254 / Info.ResX - Paper.Width10) > 5)
+    or (Abs(Info.PPgh * 254 / Info.ResY - Paper.Height10) > 5) then
+    raise Exception.CreateFmt('印表機未接受報表紙張 %.1f × %.1f mm，已取消列印。',[Paper.Width10/10,Paper.Height10/10]);
+end;
+
+end.
