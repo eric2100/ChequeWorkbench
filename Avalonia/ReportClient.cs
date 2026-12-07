@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ChequeWorkbench.Avalonia;
@@ -11,6 +12,8 @@ internal enum FieldKind { ChequeDate, Payee, Amount, Words, StubDate, StubPayee,
 internal sealed record ReportField(string Key, string Label, FieldKind Kind);
 internal sealed record PreviewField(string Label, string Value);
 internal sealed record PreviewPage(int Width, int Height, PreviewField[] Fields);
+internal sealed record PrinterCatalog(string[] Printers, string DefaultPrinter);
+internal sealed record PrintResult(bool Printed, string? Printer);
 
 internal static class ReportClient
 {
@@ -27,7 +30,7 @@ internal static class ReportClient
     }
 
     public static async Task<JsonElement> Run(string operation, string layout, Cheque? cheque = null,
-        string destination = "", long ownerWindow = 0)
+        string destination = "", long ownerWindow = 0, string? preferredPrinter = null, TimeSpan? timeout = null)
     {
         cheque ??= new();
         var folder = Directory.CreateTempSubdirectory("ChequeReport-");
@@ -49,14 +52,22 @@ internal static class ReportClient
             var response = Path.Combine(folder.FullName, "response.json");
             await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new
             {
-                operation, layout, destination, ownerWindow, cheque.StubDate, cheque.ChequeDate,
+                operation, layout, destination, ownerWindow, preferredPrinter = preferredPrinter ?? "", cheque.StubDate, cheque.ChequeDate,
                 cheque.StubPayee, cheque.Payee, cheque.Memo, cheque.Amount, cheque.AmountWords, cheque.Extra
             }, Json));
             var start = new ProcessStartInfo(bridge);
             start.ArgumentList.Add(request);
             start.ArgumentList.Add(response);
             using var process = Process.Start(start) ?? throw new InvalidOperationException("無法開啟報表元件。");
-            await process.WaitForExitAsync();
+            using var deadline = timeout is { } duration ? new CancellationTokenSource(duration) : null;
+            try { await process.WaitForExitAsync(deadline?.Token ?? CancellationToken.None); }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(); }
+                catch (InvalidOperationException) when (process.HasExited) { }
+                await process.WaitForExitAsync();
+                throw new TimeoutException("讀取印表機逾時。");
+            }
             if (process.ExitCode != 0 || !File.Exists(response))
                 throw new InvalidOperationException($"報表元件執行失敗（{process.ExitCode}）。");
 
@@ -74,9 +85,15 @@ internal static class ReportClient
         return reply.Deserialize<PreviewPage>(Json) ?? throw new InvalidOperationException("無法讀取預覽。");
     }
 
-    public static async Task<bool> Print(string layout, Cheque entry, IntPtr ownerWindow)
+    public static async Task<PrinterCatalog> GetPrinters()
     {
-        var reply = await Run("print", layout, entry, ownerWindow: ownerWindow.ToInt64());
-        return reply.GetProperty("printed").GetBoolean();
+        var reply = await Run("printers", "", timeout: TimeSpan.FromSeconds(8));
+        return reply.Deserialize<PrinterCatalog>(Json) ?? throw new InvalidOperationException("無法讀取印表機清單。");
+    }
+
+    public static async Task<PrintResult> Print(string layout, Cheque entry, IntPtr ownerWindow, string? preferredPrinter)
+    {
+        var reply = await Run("print", layout, entry, ownerWindow: ownerWindow.ToInt64(), preferredPrinter: preferredPrinter);
+        return reply.Deserialize<PrintResult>(Json) ?? throw new InvalidOperationException("無法讀取列印結果。");
     }
 }

@@ -47,10 +47,6 @@
       <Setter Property="FontFamily" Value="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI, Noto Sans CJK TC" />
       <Setter Property="FontSize" Value="14" />
     </Style>
-    <Style Selector="Border.masthead">
-      <Setter Property="Background" Value="#14363B" />
-      <Setter Property="Padding" Value="24,12" />
-    </Style>
     <Style Selector="Border.toolbar">
       <Setter Property="Padding" Value="24,9" />
     </Style>
@@ -65,9 +61,6 @@
     </Style>
     <Style Selector="Border.status-bar">
       <Setter Property="MinHeight" Value="37" />
-    </Style>
-    <Style Selector="Window.compact Border.masthead">
-      <Setter Property="Padding" Value="24,9" />
     </Style>
     <Style Selector="Window.compact Border.toolbar">
       <Setter Property="Padding" Value="24,6" />
@@ -135,6 +128,19 @@
     <Style Selector="Button.primary:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="#004F42" />
       <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Window.workbench Button.command.quiet">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource WorkbenchInk}" />
+    </Style>
+    <Style Selector="Window.workbench Button.command.quiet:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchFocus}" />
+    </Style>
+    <Style Selector="ToggleButton.preview-tool:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource WorkbenchSelection}" />
+      <Setter Property="Foreground" Value="{DynamicResource WorkbenchInk}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorder}" />
     </Style>
     <Style Selector="ListBox.ledger">
       <Setter Property="Background" Value="Transparent" />

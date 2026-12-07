@@ -19,12 +19,12 @@ mkdir -p "$HOME/PDF"
 jq -n --arg destination "$work/preview.png" '{
   operation: "prepare-preview", layout: "", destination: $destination,
   chequeDate: "2026-12-07", stubDate: "2026-12-07", payee: "預覽測試",
-  stubPayee: "預覽測試", amount: 1200, amountWords: "壹仟貳佰元整", extra: {}
+  stubPayee: "預覽測試", memo: "備註測試", amount: 1200, amountWords: "壹仟貳佰元整", extra: {}
 }' > "$work/preview-request.json"
 xvfb-run -a "$package/ReportBridge" "$work/preview-request.json" "$work/preview-response.json"
 cat "$work/preview-response.json"
 jq -e '.width >= 594 and .width <= 596 and .height >= 841 and .height <= 843
-  and any(.fields[]; .value == "預覽測試")' "$work/preview-response.json"
+  and any(.fields[]; .value == "預覽測試") and any(.fields[]; .value == "備註測試")' "$work/preview-response.json"
 
 jq --arg layout "$package/template-example.lrf" --arg destination "$work/custom.png" \
     '.layout = $layout | .destination = $destination | .extra = {REFERENCE: "UBUNTU-TEST", DATE_DUE: "2026-12-10"}' \
@@ -61,6 +61,22 @@ from sys import argv
 for name in argv[1:]:
     with Image.open(name) as image:
         assert image.convert("L").getextrema()[0] < 100, f"Blank page: {name}"
+
+# Expected field origins in millimetres from the physical upper-left A4 corner.
+fields = {
+    "stub date": (122.32, 16.45), "stub payee": (111.65, 16.45),
+    "stub amount": (93.00, 16.65), "stub memo": (74.00, 16.68),
+    "cheque date": (128.59, 159.03), "cheque payee": (123.59, 95.44),
+    "amount in words": (114.38, 95.44), "numeric amount": (105.12, 95.44),
+}
+for name in (argv[1], argv[3]):
+    with Image.open(name) as image:
+        grayscale = image.convert("L")
+        sx, sy = image.width / 210, image.height / 297
+        for field, (x, y) in fields.items():
+            area = (round((x - .3) * sx), round((y - .3) * sy),
+                    round((x + 7.2) * sx), round((y + 4.5) * sy))
+            assert grayscale.crop(area).getextrema()[0] < 150, f"Missing {field} at A4 coordinates in {name}"
 PY
 
 if ! timeout 170s xvfb-run -a bash -e -c '
@@ -69,7 +85,7 @@ if ! timeout 170s xvfb-run -a bash -e -c '
   trap "kill $app 2>/dev/null || true" EXIT
   window="$(timeout 150s xdotool search --sync --onlyvisible --limit 1 --name ".")"
   title="$(xdotool getwindowname "$window")"
-  [[ "$title" == "支票套印 · v"* ]]
+  [[ "$title" == "印支票 · v"* ]]
   for _ in {1..30}; do
       if [[ -s "$2/data/cheques.sqlite3" ]]; then exit 0; fi
       sleep 0.25

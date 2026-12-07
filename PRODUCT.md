@@ -1,4 +1,4 @@
-# 支票套印
+# 印支票（Checkbook）
 
 <!-- impeccable:product-schema 1 -->
 

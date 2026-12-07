@@ -62,23 +62,37 @@ static async Task VerifyPreview(string folder)
         Payee = "預覽測試",
         Amount = 1200,
         AmountWords = "壹仟貳佰元整",
-        Memo = "只存紀錄"
+        Memo = "存根備註測試"
     }, png);
     if (page.Width is < 594 or > 596 || page.Height is < 841 or > 843
         || !page.Fields.Any(field => field.Value == "1,200.-")
-        || page.Fields.Any(field => field.Value == "只存紀錄")
+        || !page.Fields.Any(field => field.Value == "存根備註測試")
         || new FileInfo(png).Length == 0)
         throw new InvalidOperationException("Unexpected A4 preview data.");
 
     using var bitmap = new Bitmap(png);
     var calls = 0;
-    var window = new PrintPreviewWindow("合作金庫", page, bitmap, _ =>
+    const string defaultPrinter = "系統預設印表機";
+    const string otherPrinter = "FX ApeosPort-IV C3375 PCL 6（重新導向 1）";
+    string? printedTo = null;
+    var window = new PrintPreviewWindow("合作金庫", page, bitmap,
+        new PrinterCatalog([defaultPrinter, otherPrinter], defaultPrinter), defaultPrinter, (_, printer) =>
     {
         calls++;
-        return Task.FromResult(false);
+        printedTo = printer;
+        return Task.FromResult(calls == 2 ? new PrintResult(true, defaultPrinter) : new PrintResult(false, null));
     });
     window.Show();
     await Task.Delay(50);
+    var printer = Named<ComboBox>(window, "印表機");
+    Require(window, printer.SelectedItem is defaultPrinter && window.SelectedPrinter is defaultPrinter);
+    Require(window, AutomationProperties.GetAcceleratorKey(printer) == "Alt+I");
+    Press(window, Key.I, KeyModifiers.Alt);
+    Require(window, printer.IsDropDownOpen);
+    Press(window, Key.Escape);
+    Require(window, window.IsVisible);
+    printer.IsDropDownOpen = false;
+    printer.SelectedItem = otherPrinter;
     var zoom = Named<ComboBox>(window, "預覽縮放");
     zoom.SelectedItem = "150%";
     window.MouseWheel(new Point(300, 300), new Vector(0, 1), RawInputModifiers.Control);
@@ -87,7 +101,7 @@ static async Task VerifyPreview(string folder)
     Require(window, zoom.SelectedItem is "200%");
     window.MouseWheel(new Point(300, 300), new Vector(0, -1), RawInputModifiers.Control);
     Require(window, zoom.SelectedItem is "150%");
-    var print = Named<Button>(window, "選擇印表機並列印");
+    var print = Named<Button>(window, "列印");
     var close = Named<Button>(window, "關閉預覽");
     var details = Named<global::Avalonia.Controls.Primitives.ToggleButton>(window, "套印內容");
     var hand = Named<global::Avalonia.Controls.Primitives.ToggleButton>(window, "手掌工具");
@@ -97,7 +111,8 @@ static async Task VerifyPreview(string folder)
         && AutomationProperties.GetAcceleratorKey(print) == "Ctrl+P"
         && AutomationProperties.GetAccessKey(print) == "Alt+P"
         && AutomationProperties.GetAcceleratorKey(close) == "Esc");
-    Require(window, HasText(window, "選擇印表機並列印 (&P)") && HasText(window, "關閉預覽 (&C)"));
+    Require(window, HasText(window, "列印 (&P)") && HasText(window, "關閉預覽")
+        && HasText(window, "手掌工具") && HasText(window, "套印內容"));
     Require(window, zoom.Bounds.Y == details.Bounds.Y && zoom.Bounds.Y == print.Bounds.Y && zoom.Bounds.Y == hand.Bounds.Y
         && print.Bounds.Y == close.Bounds.Y && zoom.Bounds.Height == close.Bounds.Height);
     Require(window, HasText(window, "✋︎") && HasText(window, "≡") && HasText(window, "⎙") && HasText(window, "×"));
@@ -148,18 +163,26 @@ static async Task VerifyPreview(string folder)
     zoom.IsDropDownOpen = false;
     Press(window, Key.F1);
     await Task.Delay(40);
-    var shortcutHelp = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤快捷鍵");
-    Require(shortcutHelp, Controls<SelectableTextBlock>(shortcutHelp)
-        .Any(text => text.Text?.Contains("Ctrl+P / Alt+P　選擇印表機並列印") == true));
+    var shortcutHelp = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤操作");
+    Require(shortcutHelp, HasText(shortcutHelp, "Ctrl+P / Alt+P") && HasText(shortcutHelp, "切換印表機")
+        && Named<TextBox>(shortcutHelp, "輸入按鈕代號").IsFocused);
     Press(shortcutHelp, Key.Escape);
     Press(window, Key.P, KeyModifiers.Control);
-    Require(window, calls == 1 && HasText(window, "已取消列印。"));
+    Require(window, calls == 1 && printedTo is otherPrinter && HasText(window, "已取消列印。"));
     window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Alt);
-    Require(window, calls == 2);
+    Require(window, calls == 2 && printedTo is otherPrinter && window.SelectedPrinter is defaultPrinter);
     await SelectSingleKey(window, "p");
-    Require(window, calls == 3 && window.OwnedWindows.Count == 0);
+    Require(window, calls == 3 && printedTo is defaultPrinter && window.OwnedWindows.Count == 0);
     Press(window, Key.Escape);
     Require(window, !window.IsVisible);
+
+    var empty = new PrintPreviewWindow("合作金庫", page, bitmap, new PrinterCatalog([], ""), null,
+        (_, _) => throw new InvalidOperationException("Print must be disabled without printers."));
+    empty.Show();
+    await Task.Delay(30);
+    Require(empty, !Named<Button>(empty, "列印").IsEnabled && !Named<ComboBox>(empty, "印表機").IsEnabled);
+    Press(empty, Key.P, KeyModifiers.Control);
+    empty.Close();
 }
 
 static void VerifyPortableData(string folder)
@@ -196,6 +219,8 @@ static async Task VerifyForm(string folder)
     Require(window, HasText(window, "尚無支票紀錄") && !HasText(window, "尚未儲存"));
     Require(window, Controls<Button>(window).Where(button => button.TemplatedParent is null)
         .All(button => !string.IsNullOrWhiteSpace(AutomationProperties.GetAcceleratorKey(button))));
+    Require(window, HasText(window, "銀行版型") && !HasText(window, "銀行版型 (&B)")
+        && HasText(window, "儲存紀錄") && HasText(window, "預覽與列印 (&P)"));
 
     Press(window, Key.N, KeyModifiers.Control);
     Require(window, HasText(window, "新增支票。"));
@@ -315,15 +340,16 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
     manage.Flyout!.Hide();
     Press(window, Key.F1);
     await Task.Delay(40);
-    var keyboard = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤快捷鍵");
-    Require(keyboard, Controls<SelectableTextBlock>(keyboard).Any(text => text.Text?.Contains("Ctrl+P / Alt+P　預覽與列印") == true));
+    var keyboard = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤操作");
+    Require(keyboard, HasText(keyboard, "Ctrl+P / Alt+P") && HasText(keyboard, "預覽與列印"));
     Press(keyboard, Key.Escape);
     await Ready(window);
     Press(window, Key.A, KeyModifiers.Alt);
     await Task.Delay(40);
-    var about = window.OwnedWindows.Single(dialog => dialog.Title == "關於支票套印");
+    Require(window, window.Title == $"印支票 · v{AppUpdate.Version}");
+    var about = window.OwnedWindows.Single(dialog => dialog.Title == "關於印支票");
     Require(about, Controls<HyperlinkButton>(about).Any(link => AutomationProperties.GetName(link) == "GitHub 專案"
-        && link.NavigateUri?.AbsoluteUri == "https://github.com/eric2100/ChequeWorkbench"
+        && link.NavigateUri?.AbsoluteUri == "https://github.com/eric2100/checkbook"
         && AutomationProperties.GetAcceleratorKey(link) == "Alt+G"));
     Press(about, Key.Escape);
     await Ready(window);
@@ -367,7 +393,7 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
             ? Controls<Button>(prompt).Any(button => AutomationProperties.GetName(button) == "下載並安裝")
                 && HasText(prompt, "要下載並安裝 v99.2.0 嗎？安裝時請依 Ubuntu 的提示授權。")
                 && Controls<HyperlinkButton>(prompt).Any(link => link.NavigateUri?.AbsoluteUri
-                    == "https://github.com/eric2100/ChequeWorkbench/releases/tag/v99.2.0")
+                    == "https://github.com/eric2100/checkbook/releases/tag/v99.2.0")
             : Controls<Button>(prompt).Any(button => AutomationProperties.GetName(button) == "開啟下載頁面"));
         Press(prompt, Key.Escape);
         Require(window, !await result);
@@ -381,9 +407,9 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
 
 static async Task SelectSingleKey(Window window, string letter)
 {
-    Click(window, "單鍵操作");
+    Click(window, "鍵盤操作");
     await Task.Delay(40);
-    var dialog = window.OwnedWindows.Single(owned => owned.Title == "單鍵操作");
+    var dialog = window.OwnedWindows.Single(owned => owned.Title == "鍵盤操作");
     Require(dialog, Named<TextBox>(dialog, "輸入按鈕代號").IsFocused);
     dialog.KeyTextInput(letter);
     await Task.Delay(40);

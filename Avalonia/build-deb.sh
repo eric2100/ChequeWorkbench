@@ -47,14 +47,14 @@ cat > "$package/DEBIAN/control" <<EOF
 Package: chequeworkbench
 Version: $version
 Architecture: amd64
-Maintainer: ChequeWorkbench contributors <11786712+eric2100@users.noreply.github.com>
+Maintainer: Checkbook contributors <11786712+eric2100@users.noreply.github.com>
 Section: office
 Priority: optional
 Installed-Size: $installed_size
 Depends: ca-certificates, tzdata, libc6, libgcc-s1, libstdc++6, libicu74, libssl3t64, libgssapi-krb5-2, zlib1g, libx11-6, libice6, libsm6, libfontconfig1, libgl1, libgtk2.0-0t64, libcups2t64, libsqlite3-0, fonts-noto-cjk, fonts-noto-core, xdg-utils, pkexec
 Recommends: cups
-Homepage: https://github.com/eric2100/ChequeWorkbench
-Description: Traditional Chinese cheque printing
+Homepage: https://github.com/eric2100/checkbook
+Description: Checkbook, a Traditional Chinese cheque printing app
  Fill and preview cheques, print with CUPS, and store records and bank
  templates locally. This package includes the desktop app and report engine.
 EOF

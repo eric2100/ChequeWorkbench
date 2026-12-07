@@ -1,9 +1,29 @@
 program ReportBridge;
 {$mode objfpc}{$H+}{$codepage utf8}
 {$apptype GUI}
-uses Interfaces, Forms, Classes, SysUtils, fpjson, jsonparser,
+uses {$IFDEF WINDOWS}Windows, WinSpool,{$ENDIF}
+  Interfaces, Forms, Classes, SysUtils, fpjson, jsonparser, Printers,
   ChequeData, ChequeReport, ReportLanguage, LazUTF8;
 {$R *.res}
+
+function DefaultPrinterName: string;
+{$IFDEF WINDOWS}
+var Characters: DWORD; Name: UnicodeString;
+begin
+  Result := '';
+  Characters := 0;
+  WinSpool.GetDefaultPrinterW(nil,@Characters);
+  if Characters = 0 then Exit;
+  SetLength(Name,Characters);
+  if WinSpool.GetDefaultPrinterW(PWideChar(Name),@Characters) then
+    Result := UTF8Encode(UnicodeString(PWideChar(Name)));
+end;
+{$ELSE}
+begin
+  if Printer.Printers.Count > 0 then Result := Printer.PrinterName else Result := '';
+end;
+{$ENDIF}
+
 var
   Request, Reply, Extra: TJSONObject;
   Fields: TJSONArray;
@@ -13,6 +33,7 @@ var
   Entry: TCheque;
   Stream: TFileStream;
   I, Width, Height: Integer;
+  Printed: Boolean;
   Layout, Destination, ResponseText: string;
 begin
   if ParamCount <> 2 then Halt(2);
@@ -29,6 +50,13 @@ begin
       Layout := Request.Get('layout','');
       Destination := Request.Get('destination','');
       case Request.Get('operation','') of
+        'printers':
+          begin
+            Fields := TJSONArray.Create;
+            Reply.Add('printers',Fields);
+            for I := 0 to Printer.Printers.Count-1 do Fields.Add(Printer.Printers[I]);
+            Reply.Add('defaultPrinter',DefaultPrinterName);
+          end;
         'inputs':
           begin
             Fields := TJSONArray.Create;
@@ -53,7 +81,13 @@ begin
               SetExtraValue(Entry,Extra.Names[I],Extra.Items[I].AsString);
             case Request.Get('operation','') of
               'verify': VerifyReport(Layout,Destination,Entry);
-              'print': Reply.Add('printed',PrintCheque(Layout,Entry,Request.Get('ownerWindow',Int64(0)),Destination));
+              'print':
+                begin
+                  Printed := PrintCheque(Layout,Entry,Request.Get('ownerWindow',Int64(0)),Destination,
+                    Request.Get('preferredPrinter',''));
+                  Reply.Add('printed',Printed);
+                  if Printed then Reply.Add('printer',Printer.PrinterName);
+                end;
               'prepare-preview':
                 begin
                   PreparePrintPreview(Layout,Destination,Entry,Width,Height,PreviewFields);

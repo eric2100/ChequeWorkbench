@@ -19,7 +19,6 @@ namespace ChequeWorkbench.Avalonia;
 
 internal sealed partial class WorkbenchWindow : Window
 {
-    private const string Repository = "https://github.com/eric2100/ChequeWorkbench";
     private readonly string folder;
     private readonly string? previousFolder;
     private string Library => Path.Combine(folder, "templates");
@@ -51,12 +50,14 @@ internal sealed partial class WorkbenchWindow : Window
     private bool busy;
     private bool closing;
     private Control? focusAfterAction;
+    private Task<PrinterCatalog?>? startupPrinters;
+    private string? selectedPrinter;
 
     public WorkbenchWindow(string folder, string? previousFolder = null)
     {
         this.folder = folder;
         this.previousFolder = previousFolder;
-        Title = $"支票套印 · v{AppUpdate.Version}";
+        Title = $"{App.DisplayName} · v{AppUpdate.Version}";
         Width = 1200;
         Height = 810;
         MinWidth = 440;
@@ -93,6 +94,7 @@ internal sealed partial class WorkbenchWindow : Window
         Opened += async (_, _) =>
         {
             FitInitialWindow();
+            startupPrinters = LoadPrinters();
             await Run(Initialize);
             if (store is not null)
                 await CheckUpdate(false);
@@ -157,19 +159,26 @@ internal sealed partial class WorkbenchWindow : Window
 
     private bool ArchivePreviousDefaultTemplate()
     {
-        const string previousDefaultSha256 = "534C139F578A0CC1531D24C98BB964F2DB0BF71575CF6E3B8021C43AD406AECC";
-        var backup = Path.Combine(folder, "cheque.before-v1.3.1.lrf.bak");
-        if (File.Exists(backup) || !File.Exists(Coop)) return false;
+        if (!File.Exists(Coop)) return false;
+        string? backup = null;
 
         try
         {
             using var oldTemplate = new FileStream(Coop, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            // Only migrate the byte-identical previous default. A different file may contain user alignment changes.
-            if (Convert.ToHexString(SHA256.HashData(oldTemplate)) != previousDefaultSha256) return false;
+            // Files with other fingerprints may contain user alignment changes.
+            var backupName = Convert.ToHexString(SHA256.HashData(oldTemplate)) switch
+            {
+                "534C139F578A0CC1531D24C98BB964F2DB0BF71575CF6E3B8021C43AD406AECC" => "cheque.before-v1.3.1.lrf.bak",
+                "3E1C792BC47B3810677925CBFBC8CEA7D8211A3D7BF6A93AA838CA313F8F4478" => "cheque.before-v1.3.10.lrf.bak",
+                _ => null
+            };
+            if (backupName is null) return false;
+            backup = Path.Combine(folder, backupName);
+            if (File.Exists(backup)) return false;
             File.Move(Coop, backup);
             return true;
         }
-        catch (IOException) when (!File.Exists(Coop) || File.Exists(backup))
+        catch (IOException) when (!File.Exists(Coop) || (backup is not null && File.Exists(backup)))
         {
             return false;
         }
@@ -242,7 +251,7 @@ internal sealed partial class WorkbenchWindow : Window
             words = null;
             var hasConversion = definitions.Any(d => d.Kind == FieldKind.Amount)
                 && definitions.Any(d => d.Kind == FieldKind.Words);
-            whole = hasConversion ? new CheckBox { Content = KeyboardShortcuts.Label("加上「整」", 'W'), IsChecked = entry.Whole } : null;
+            whole = hasConversion ? new CheckBox { Content = "加上「整」", IsChecked = entry.Whole } : null;
             foreach (var group in definitions.OrderBy(d => d.Kind).GroupBy(d => d.Kind switch
             {
                 <= FieldKind.Words => "支票",
@@ -274,7 +283,6 @@ internal sealed partial class WorkbenchWindow : Window
                             MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch
                         };
                         day.SelectedDateChanged += (_, _) => { if (!loading) TrackChanges(); };
-                        KeyboardShortcuts.SetHint(day, "Ctrl+↓", "開啟月曆");
                         control = day;
                     }
                     else
@@ -334,7 +342,7 @@ internal sealed partial class WorkbenchWindow : Window
                     if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
                         var convert = new DockPanel();
-                        var convertButton = Command("重算中文金額", "↻", 'R', RecalculateAmount);
+                        var convertButton = Command("重算中文金額", "↻", RecalculateAmount);
                         KeyboardShortcuts.SetHint(convertButton, AmountShortcut, letter: 'R');
                         AutomationProperties.SetName(wholeOption, "加上「整」");
                         KeyboardShortcuts.SetHint(wholeOption, WholeShortcut, letter: 'W');
@@ -493,8 +501,36 @@ internal sealed partial class WorkbenchWindow : Window
     {
         var entry = BuildEntry();
         Status("正在開啟列印對話框…");
-        var printed = await ReportClient.Print(layout, entry, TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
-        Status(printed ? "已送到列印佇列。" : "已取消列印。");
+        var catalog = await ReadPrinters();
+        var result = await ReportClient.Print(layout, entry, TryGetPlatformHandle()?.Handle ?? IntPtr.Zero,
+            catalog is null ? null : selectedPrinter);
+        if (result.Printed && result.Printer is { Length: > 0 } actualPrinter) selectedPrinter = actualPrinter;
+        Status(result.Printed ? "已送到列印佇列。" : "已取消列印。");
+    }
+
+    private static async Task<PrinterCatalog?> LoadPrinters()
+    {
+        try { return await ReportClient.GetPrinters(); }
+        catch (Exception error)
+        {
+            Trace.TraceWarning("Could not read printers: {0}", error.Message);
+            return null;
+        }
+    }
+
+    private async Task<PrinterCatalog?> ReadPrinters()
+    {
+        var pending = startupPrinters ?? LoadPrinters();
+        startupPrinters = null;
+        var catalog = await pending;
+        if (catalog is null) return null;
+        if (!catalog.Printers.Contains(selectedPrinter, StringComparer.Ordinal))
+        {
+            selectedPrinter = catalog.Printers.Contains(catalog.DefaultPrinter, StringComparer.Ordinal)
+                ? catalog.DefaultPrinter
+                : catalog.Printers.FirstOrDefault();
+        }
+        return catalog;
     }
 
     private async Task ShowPrintPreview()
@@ -511,10 +547,14 @@ internal sealed partial class WorkbenchWindow : Window
                 File.Copy(layout, previewLayout);
             }
             var image = Path.Combine(temporary.FullName, "preview.png");
+            var printers = ReadPrinters();
             var page = await ReportClient.PreparePreview(previewLayout, entry, image);
+            var catalog = await printers;
             using var bitmap = new Bitmap(image);
-            await new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap,
-                owner => ReportClient.Print(previewLayout, entry, owner)).ShowDialog(this);
+            var preview = new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap, catalog, selectedPrinter,
+                (owner, printer) => ReportClient.Print(previewLayout, entry, owner, printer));
+            await preview.ShowDialog(this);
+            if (preview.SelectedPrinter is { } printer) selectedPrinter = printer;
             Status("");
         }
         finally { temporary.Delete(recursive: true); }
@@ -608,13 +648,6 @@ internal sealed partial class WorkbenchWindow : Window
     private Task<bool> Ask(string title, string message, string accept, string? cancel = null,
         Control? input = null, Control? details = null) => Ask(this, title, message, accept, cancel, input, details);
 
-    internal static Task ShowShortcutHelp(Window owner, KeyboardShortcuts shortcuts) => Ask(owner, "鍵盤快捷鍵",
-        "Tab 可移到下一個欄位或按鈕，Shift+Tab 可往回移動。", "關閉", details: new ScrollViewer
-        {
-            MaxHeight = 320, Focusable = true,
-            Content = new SelectableTextBlock { Text = shortcuts.Help, TextWrapping = TextWrapping.Wrap }
-        });
-
     private static Task<bool> Ask(Window owner, string title, string message, string accept, string? cancel = null,
         Control? input = null, Control? details = null)
     {
@@ -632,7 +665,7 @@ internal sealed partial class WorkbenchWindow : Window
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         if (cancel is not null)
         {
-            var no = new Button { Content = KeyboardShortcuts.Label(cancel, 'X'), IsCancel = true, Classes = { "command" } };
+            var no = new Button { Content = cancel, IsCancel = true, Classes = { "command" } };
             AutomationProperties.SetName(no, cancel);
             no.Click += (_, _) => dialog.Close(false);
             keys.Add("Escape", cancel, () => dialog.Close(false), no, display: "Esc", letter: 'X');
@@ -640,7 +673,7 @@ internal sealed partial class WorkbenchWindow : Window
         }
         var yes = new Button
         {
-            Content = KeyboardShortcuts.Label(accept, cancel is null ? 'X' : 'Y'),
+            Content = accept,
             IsDefault = cancel is null || input is not null, Classes = { "command" }
         };
         AutomationProperties.SetName(yes, accept);
@@ -659,7 +692,7 @@ internal sealed partial class WorkbenchWindow : Window
     {
         var link = new HyperlinkButton
         {
-            Content = KeyboardShortcuts.Label(label, 'G'), NavigateUri = new Uri(address), HotKey = KeyGesture.Parse("Alt+G"),
+            Content = label, NavigateUri = new Uri(address), HotKey = KeyGesture.Parse("Alt+G"),
             MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
         };
         AutomationProperties.SetName(link, label);
@@ -667,12 +700,10 @@ internal sealed partial class WorkbenchWindow : Window
         return link;
     }
 
-    private static void LaunchRepository() => OpenWebsite(Repository);
-
     private static void OpenWebsite(string address) =>
         Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
 
-    private static string ReleaseUrl(AppUpdate.Release release) => $"{Repository}/releases/tag/{release.Tag}";
+    private static string ReleaseUrl(AppUpdate.Release release) => $"{App.RepositoryUrl}/releases/tag/{release.Tag}";
 
     internal Task<bool> ConfirmUpdate(AppUpdate.Release release)
     {
@@ -753,7 +784,7 @@ internal sealed partial class WorkbenchWindow : Window
                 try { AppUpdate.RestartDebian(); }
                 catch (Exception error)
                 {
-                    await Ask("更新已安裝", $"{release.Tag} 已安裝。請從應用程式選單重新開啟「支票套印」。", "關閉程式");
+                    await Ask("更新已安裝", $"{release.Tag} 已安裝。請從應用程式選單重新開啟「{App.DisplayName}」。", "關閉程式");
                     Trace.TraceWarning(error.ToString());
                 }
             }

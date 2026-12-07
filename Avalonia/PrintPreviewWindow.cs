@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -15,7 +17,9 @@ namespace ChequeWorkbench.Avalonia;
 internal sealed class PrintPreviewWindow : Window
 {
     private readonly PreviewPage page;
-    private readonly Func<IntPtr, Task<bool>> printPage;
+    private readonly Func<IntPtr, string?, Task<PrintResult>> printPage;
+    private readonly List<string> printers;
+    private readonly ComboBox printer = new() { Height = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ScrollViewer viewport = new()
     {
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -49,10 +53,15 @@ internal sealed class PrintPreviewWindow : Window
     private readonly Cursor handCursor = new(StandardCursorType.Hand);
     private static readonly double[] ZoomFactors = [0, .25, .5, .75, 1, 1.25, 1.5, 2];
 
-    public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, Func<IntPtr, Task<bool>> printPage)
+    public string? SelectedPrinter => printer.SelectedItem as string;
+
+    public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, PrinterCatalog? catalog,
+        string? selectedPrinter, Func<IntPtr, string?, Task<PrintResult>> printPage)
     {
         this.page = page;
         this.printPage = printPage;
+        printers = catalog is null ? [] : new List<string>(catalog.Printers);
+        print.IsEnabled = catalog is null || printers.Count != 0;
         Title = "列印預覽";
         Width = 1120;
         Height = 790;
@@ -115,28 +124,15 @@ internal sealed class PrintPreviewWindow : Window
         print.Click += async (_, _) => await Print();
         AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
 
-        var heading = new TextBlock { Text = Title, FontSize = 24, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
-        AutomationProperties.SetHeadingLevel(heading, 1);
-        var bankName = new TextBlock
-        {
-            Text = bank, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 170, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0)
-        };
-        ToolTip.SetTip(bankName, bank);
-        var titleRow = new DockPanel();
-        DockPanel.SetDock(bankName, Dock.Right);
-        titleRow.Children.Add(bankName);
-        titleRow.Children.Add(heading);
-
         var shell = new DockPanel();
-        DockTop(shell, new Border { Child = titleRow, Classes = { "masthead" } });
+        DockTop(shell, CreateHeader(bank, catalog, selectedPrinter));
         DockTop(shell, CreateToolbar());
         var shortcuts = new KeyboardShortcuts(this, () => !printing);
         var footer = new DockPanel();
-        var singleKey = shortcuts.CreateSingleKeyButton();
-        DockPanel.SetDock(singleKey, Dock.Left);
-        singleKey.Margin = new Thickness(0, 0, 12, 0);
-        footer.Children.Add(singleKey);
+        var keyboard = shortcuts.CreateKeyboardButton();
+        DockPanel.SetDock(keyboard, Dock.Left);
+        keyboard.Margin = new Thickness(0, 0, 12, 0);
+        footer.Children.Add(keyboard);
         DockPanel.SetDock(scale, Dock.Right);
         footer.Children.Add(scale);
         footer.Children.Add(feedback);
@@ -176,8 +172,15 @@ internal sealed class PrintPreviewWindow : Window
         Closing += (_, args) => args.Cancel = printing;
         Deactivated += (_, _) => EndPan();
         Closed += (_, _) => handCursor.Dispose();
-        shortcuts.Add("Ctrl+P", "選擇印表機並列印", () => _ = Print(), print, letter: 'P');
-        shortcuts.Add("Escape", "關閉預覽", Close, close, () => !zoom.IsDropDownOpen, display: "Esc", letter: 'C');
+        shortcuts.Add("Ctrl+P", "列印", () => _ = Print(), print, () => print.IsEnabled, letter: 'P');
+        shortcuts.Add("Escape", "關閉預覽", Close, close, () => !zoom.IsDropDownOpen && !printer.IsDropDownOpen,
+            display: "Esc", letter: 'C');
+        shortcuts.Add("Alt+I", "切換印表機", () =>
+        {
+            printer.Focus();
+            printer.IsDropDownOpen = true;
+        }, printer, () => printer.IsEnabled, letter: 'I');
+        SetPrinterTip();
         shortcuts.Add("Alt+H", "切換手掌工具", () =>
         {
             hand.IsChecked = hand.IsChecked != true;
@@ -198,7 +201,6 @@ internal sealed class PrintPreviewWindow : Window
         shortcuts.Add("Ctrl+D0", "符合視窗", () => SelectZoom(0), display: "Ctrl+0", letter: '0', alternatives: ["Ctrl+NumPad0"]);
         shortcuts.Add("Ctrl+D1", "原尺寸（100%）", () => SelectZoom(Array.IndexOf(ZoomFactors, 1d)),
             display: "Ctrl+1", letter: '1', alternatives: ["Ctrl+NumPad1"]);
-        shortcuts.Add("F1", "鍵盤快捷鍵", () => _ = WorkbenchWindow.ShowShortcutHelp(this, shortcuts), letter: 'J');
     }
 
     private static void DockTop(DockPanel panel, Control child)
@@ -207,12 +209,50 @@ internal sealed class PrintPreviewWindow : Window
         panel.Children.Add(child);
     }
 
+    private Control CreateHeader(string bank, PrinterCatalog? catalog, string? selectedPrinter)
+    {
+        var bankName = new TextBlock
+        {
+            Text = bank, FontSize = 16, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(bankName, bank);
+        var label = new TextBlock { Text = "印表機", VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(printer, "印表機");
+        AutomationProperties.SetLabeledBy(printer, label);
+        AutomationProperties.SetHelpText(printer, "選擇開啟列印對話框時要帶入的印表機。");
+        printer.ItemTemplate = new FuncDataTemplate<string>((name, _) => new TextBlock
+        {
+            Text = name, TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        printer.ItemsSource = printers.ToArray();
+        printer.PlaceholderText = catalog is null ? "無法讀取印表機" : "未找到印表機";
+        printer.IsEnabled = printers.Count != 0;
+        printer.SelectionChanged += (_, _) => SetPrinterTip();
+        printer.SelectedItem = selectedPrinter;
+
+        var printerField = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
+        printerField.Children.Add(label);
+        Grid.SetColumn(printer, 1);
+        printerField.Children.Add(printer);
+        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,2*"), ColumnSpacing = 16 };
+        heading.ColumnDefinitions[1].MaxWidth = 440;
+        heading.Children.Add(bankName);
+        Grid.SetColumn(printerField, 1);
+        heading.Children.Add(printerField);
+        return new Border { Child = heading, Classes = { "paper" }, Padding = new Thickness(24, 10, 24, 0) };
+    }
+
+    private void SetPrinterTip() => KeyboardShortcuts.SetHint(printer, "Alt+I", SelectedPrinter, 'I');
+
     private Control CreateToolbar()
     {
-        SetCommandLabel(hand, "手掌工具", "✋︎", 'H');
-        SetCommandLabel(details, "套印內容", "≡", 'T');
-        SetCommandLabel(print, "選擇印表機並列印", "⎙", 'P');
-        SetCommandLabel(close, "關閉預覽", "×", 'C');
+        SetCommandLabel(hand, "手掌工具", "✋︎");
+        SetCommandLabel(details, "套印內容", "≡");
+        SetCommandLabel(print, "列印", "⎙", 'P');
+        SetCommandLabel(close, "關閉預覽", "×");
+        hand.Classes.Add("preview-tool");
+        details.Classes.Add("preview-tool");
         foreach (var control in new TemplatedControl[] { zoom, hand, details, print, close })
         {
             control.Height = 44;
@@ -228,21 +268,21 @@ internal sealed class PrintPreviewWindow : Window
         };
     }
 
-    private static void SetCommandLabel(ContentControl control, string label, string symbol, char letter)
+    private static void SetCommandLabel(ContentControl control, string label, string symbol, char? letter = null)
     {
-        control.Content = WorkbenchWindow.CommandLabel(KeyboardShortcuts.Label(label, letter), symbol);
+        control.Content = WorkbenchWindow.CommandLabel(letter is { } key ? KeyboardShortcuts.Label(label, key) : label, symbol);
         AutomationProperties.SetName(control, label);
     }
 
     private void ArrangeToolbar()
     {
-        toolbar.ColumnDefinitions = new ColumnDefinitions(twoToolbarRows ? "*,*,*" : "Auto,Auto,Auto,Auto,Auto");
+        toolbar.ColumnDefinitions = new ColumnDefinitions(twoToolbarRows ? "*,*,*" : "Auto,Auto,Auto,*,Auto,Auto");
         toolbar.RowDefinitions = new RowDefinitions(twoToolbarRows ? "Auto,Auto" : "Auto");
         for (var index = 0; index < toolbar.Children.Count; index++)
         {
             var control = toolbar.Children[index];
             var lowerRow = twoToolbarRows && index >= 3;
-            Grid.SetColumn(control, lowerRow ? (index - 3) * 2 : index);
+            Grid.SetColumn(control, lowerRow ? (index - 3) * 2 : !twoToolbarRows && index >= 3 ? index + 1 : index);
             Grid.SetRow(control, lowerRow ? 1 : 0);
             Grid.SetColumnSpan(control, lowerRow && ReferenceEquals(control, print) ? 2 : 1);
         }
@@ -300,9 +340,6 @@ internal sealed class PrintPreviewWindow : Window
     private Control CreateDetails()
     {
         var fields = new StackPanel { Margin = new Thickness(18, 20), Spacing = 14 };
-        var title = new TextBlock { Text = "套印內容", FontSize = 18, FontWeight = FontWeight.SemiBold };
-        AutomationProperties.SetHeadingLevel(title, 2);
-        fields.Children.Add(title);
         foreach (var field in page.Fields)
         {
             var value = new SelectableTextBlock
@@ -315,7 +352,9 @@ internal sealed class PrintPreviewWindow : Window
             row.Children.Add(value);
             fields.Children.Add(row);
         }
-        return new ScrollViewer { Content = fields, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var details = new ScrollViewer { Content = fields, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        AutomationProperties.SetName(details, "套印內容");
+        return details;
     }
 
     private void ArrangeDetails()
@@ -343,20 +382,29 @@ internal sealed class PrintPreviewWindow : Window
             : ZoomFactors[index];
         sheet.Width = width * zoomFactor;
         sheet.Height = height * zoomFactor;
-        scale.Text = $"第 1 頁，共 1 頁　·　縮放 {zoomFactor:P0}";
+        scale.Text = $"縮放 {zoomFactor:P0}";
     }
 
     private async Task Print()
     {
-        if (printing) return;
+        if (printing || !print.IsEnabled) return;
         printing = true;
-        print.IsEnabled = close.IsEnabled = false;
+        print.IsEnabled = close.IsEnabled = printer.IsEnabled = false;
         feedback.Text = "正在開啟列印對話框…";
         feedback.Classes.Set("error", false);
         try
         {
-            var printed = await printPage(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero);
-            feedback.Text = printed ? "已送到列印佇列。" : "已取消列印。";
+            var result = await printPage(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero, SelectedPrinter);
+            if (result.Printed && result.Printer is { Length: > 0 } actualPrinter)
+            {
+                if (!printers.Contains(actualPrinter))
+                {
+                    printers.Add(actualPrinter);
+                    printer.ItemsSource = printers.ToArray();
+                }
+                printer.SelectedItem = actualPrinter;
+            }
+            feedback.Text = result.Printed ? "已送到列印佇列。" : "已取消列印。";
         }
         catch (Exception error)
         {
@@ -367,6 +415,7 @@ internal sealed class PrintPreviewWindow : Window
         {
             printing = false;
             print.IsEnabled = close.IsEnabled = true;
+            printer.IsEnabled = printers.Count != 0;
             print.Focus();
         }
     }

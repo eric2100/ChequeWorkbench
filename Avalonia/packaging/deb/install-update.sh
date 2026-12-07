@@ -5,7 +5,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 if [[ "$EUID" != 0 || $# != 3 || "$1" != /* || ! -f "$1" \
     || ! "$2" =~ ^[0-9a-fA-F]{64}$ || ! "$3" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo 'Invalid ChequeWorkbench update arguments.' >&2
+    echo 'Invalid Checkbook update arguments.' >&2
     exit 1
 fi
 
@@ -17,7 +17,7 @@ timeout 60s cp -- "$1" "$package"
 digest="$(sha256sum < "$package")"
 if [[ "${digest%% *}" != "${2,,}" || "$(dpkg-deb -f "$package" Package)" != chequeworkbench \
     || "$(dpkg-deb -f "$package" Architecture)" != amd64 || "$(dpkg-deb -f "$package" Version)" != "$3" ]]; then
-    echo 'ChequeWorkbench package verification failed.' >&2
+    echo 'Checkbook package verification failed.' >&2
     exit 1
 fi
 

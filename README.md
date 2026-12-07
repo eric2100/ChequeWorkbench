@@ -1,14 +1,14 @@
-# 支票套印 ChequeWorkbench
+# 印支票｜支票套印工具
 
 繁體中文 · [English](README.en.md)
 
-在 Windows 填寫支票和存根。選好銀行版型後，程式會顯示該版型需要的欄位，並把新臺幣金額轉成中文大寫。可先預覽再列印，儲存的紀錄會留在這台電腦。
+用「印支票」（Checkbook）在 Windows 或 Ubuntu 填寫支票與存根。選好銀行版型後，程式會顯示該版型需要的欄位，並把新臺幣金額轉成中文大寫。可先預覽再列印，儲存的紀錄會留在這台電腦。
 
-[下載 Windows x64 或 Ubuntu x64 最新版](https://github.com/eric2100/ChequeWorkbench/releases/latest)
+[下載 Windows x64 或 Ubuntu x64 最新版](https://github.com/eric2100/checkbook/releases/latest)
 
 [C# Avalonia 版](Avalonia/README.md)可繼續使用舊紀錄和 LazReport 版型。從 v1.3.2 起，資料預設放在執行檔旁的 `data` 資料夾。下面是 Lazarus 版的操作與建置方式。
 
-![支票套印主畫面，畫面中的紀錄為範例資料](docs/main-window.png)
+![印支票的 Windows 主畫面](docs/main-window.png)
 
 ## 使用方式
 
@@ -17,7 +17,7 @@
 3. 按「儲存紀錄」。可在右側用抬頭、備註或日期搜尋，雙擊就能開啟紀錄。
 4. 按「預覽與列印」，確認內容後選擇印表機。用 A4 白紙、直向和原尺寸試印，再疊到票紙上核對位置。核對完可按「關閉預覽」回到主畫面。
 
-合作金庫的內建版型依舊專案的 `Debug\Win32\gmoney.fr3` 套印。票面使用民國年，存根備註會儲存在紀錄中。
+合作金庫的內建版型依 FastReport 的 `gmoney.fr3` 套印。票面使用民國年，存根備註會印在存根上，也會儲存在紀錄中。
 
 ## 製作銀行版型
 

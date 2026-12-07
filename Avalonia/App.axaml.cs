@@ -8,6 +8,11 @@ namespace ChequeWorkbench.Avalonia;
 
 public partial class App : Application
 {
+    internal const string DisplayName = "印支票";
+    internal const string EnglishName = "Checkbook";
+    internal const string Repository = "eric2100/checkbook";
+    internal const string RepositoryUrl = "https://github.com/" + Repository;
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);

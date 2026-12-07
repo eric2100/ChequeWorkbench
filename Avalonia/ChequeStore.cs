@@ -91,7 +91,7 @@ internal sealed class ChequeStore
         command.CommandText = "PRAGMA user_version";
         var version = (long)command.ExecuteScalar()!;
         if (version > 2)
-            throw new InvalidOperationException("請使用較新的支票套印版本開啟資料庫。");
+            throw new InvalidOperationException($"請使用較新版的「{App.DisplayName}」開啟資料庫。");
 
         if (version < 2)
         {

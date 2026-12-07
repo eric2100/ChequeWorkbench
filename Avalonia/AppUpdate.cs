@@ -13,7 +13,7 @@ namespace ChequeWorkbench.Avalonia;
 
 internal static class AppUpdate
 {
-    private const string Repository = "eric2100/ChequeWorkbench";
+    // Installed versions look for these asset names when updating.
     private const string WindowsAsset = "ChequeWorkbench-Avalonia-win-x64.exe";
     private const string LinuxExecutable = "/usr/lib/chequeworkbench/ChequeWorkbench-Avalonia-ubuntu-x64";
     private const string LinuxInstaller = "/usr/lib/chequeworkbench/install-update";
@@ -42,12 +42,12 @@ internal static class AppUpdate
 
     static AppUpdate()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("ChequeWorkbench-Avalonia/" + Version);
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd(App.EnglishName + "/" + Version);
     }
 
     public static async Task<Release?> Check()
     {
-        using var response = await Http.GetAsync($"https://api.github.com/repos/{Repository}/releases/latest");
+        using var response = await Http.GetAsync($"https://api.github.com/repos/{App.Repository}/releases/latest");
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         return ReadRelease(await response.Content.ReadAsStringAsync());
@@ -151,7 +151,7 @@ internal static class AppUpdate
                     [IO.File]::Delete($backup)
                 } catch {
                     Add-Type -AssemblyName System.Windows.Forms
-                    [void][System.Windows.Forms.MessageBox]::Show("更新未完成。請重新開啟程式，或從專案網站下載新版。`r`n$_", "支票套印")
+                    [void][System.Windows.Forms.MessageBox]::Show("更新未完成。請重新開啟程式，或從專案網站下載新版。`r`n$_", {{Literal(App.DisplayName)}})
                 } finally {
                     [IO.File]::Delete($stage)
                 }
@@ -176,7 +176,7 @@ internal static class AppUpdate
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         using var response = await Http.GetAsync(
-            $"https://github.com/{Repository}/releases/download/{release.Tag}/{release.Asset}",
+            $"{App.RepositoryUrl}/releases/download/{release.Tag}/{release.Asset}",
             HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);

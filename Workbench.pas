@@ -154,7 +154,7 @@ var
   end;
 begin
   inherited CreateNew(TheOwner,1);
-  Caption := Format('支票套印 · v%s',[AppVersion]);
+  Caption := Format('%s · v%s',[AppName,AppVersion]);
   Position := poScreenCenter;
   Color := Surface;
   Font.Name := 'Microsoft JhengHei UI';
@@ -182,7 +182,7 @@ begin
   UpdateItem.OnClick := @CheckUpdateClick;
   HelpMenu.Add(UpdateItem);
   AboutItem := TMenuItem.Create(MainMenu);
-  AboutItem.Caption := '關於支票套印…';
+  AboutItem.Caption := '關於'+AppName+'…';
   AboutItem.OnClick := @AboutClick;
   HelpMenu.Add(AboutItem);
 
@@ -192,7 +192,7 @@ begin
   Header.Height := 64;
   Header.BevelOuter := bvNone;
   Header.Color := Accent;
-  Title := AddLabel(Header,'支票套印',24,12,20);
+  Title := AddLabel(Header,AppName,24,12,20);
   Title.Font.Color := clWhite;
   Title.Font.Style := [fsBold];
 
@@ -772,13 +772,13 @@ var AboutForm: TForm; Title: TLabel; CloseButton: TButton;
 begin
   AboutForm := TForm.CreateNew(Self);
   try
-    AboutForm.Caption := '關於支票套印';
+    AboutForm.Caption := '關於'+AppName;
     AboutForm.BorderStyle := bsDialog;
     AboutForm.Position := poOwnerFormCenter;
     AboutForm.Font.Assign(Font);
     AboutForm.ClientWidth := 435;
     AboutForm.ClientHeight := 174;
-    Title := AddLabel(AboutForm,'支票套印',24,18,18);
+    Title := AddLabel(AboutForm,AppName,24,18,18);
     Title.Font.Style := [fsBold];
     AddLabel(AboutForm,Format('版本 %s · Windows x64',[AppVersion]),24,55);
     AddLabel(AboutForm,'Lazarus · LazReport · SQLite',24,80);

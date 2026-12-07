@@ -271,7 +271,7 @@ begin
     '  }'+LineEnding+
     '  Add-Type -AssemblyName System.Windows.Forms'+LineEnding+
     '  [Windows.Forms.MessageBox]::Show('+PSLiteral('更新失敗，已保留原本的版本。')+','+
-      PSLiteral('支票套印')+') | Out-Null'+LineEnding+
+      PSLiteral(AppName)+') | Out-Null'+LineEnding+
     '} finally { Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue }');
   SetString(Bytes,PAnsiChar(PWideChar(Script)),Length(Script)*SizeOf(WideChar));
   Runner := TProcess.Create(nil);

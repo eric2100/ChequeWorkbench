@@ -1,14 +1,14 @@
-# ChequeWorkbench
+# Checkbook
 
 [繁體中文](README.md) · English
 
-ChequeWorkbench is a Windows desktop app for printing cheques and stubs. It switches between bank templates, builds its input form from the selected report, and keeps a local history in SQLite. The Traditional Chinese interface uses LazReport for preview, layout editing, and printing.
+Checkbook (印支票) prints cheques and stubs on Windows and Ubuntu. Select a bank template to see its fields, preview the layout, and print. The app stores cheque records locally in SQLite and uses LazReport for layout editing and printing.
 
-[Download the latest Windows x64 or Ubuntu x64 release](https://github.com/eric2100/ChequeWorkbench/releases/latest)
+[Download the latest Windows x64 or Ubuntu x64 release](https://github.com/eric2100/checkbook/releases/latest)
 
 The [C# Avalonia edition](Avalonia/README.md) can open existing SQLite records and LazReport templates. Starting with v1.3.2, it stores its data in the `data` folder beside the executable by default. The instructions below apply to the Lazarus edition.
 
-![ChequeWorkbench main window showing sample records](docs/main-window.png)
+![Checkbook main window on Windows](docs/main-window.png)
 
 ## Use
 
@@ -28,7 +28,7 @@ The [C# Avalonia edition](Avalonia/README.md) can open existing SQLite records a
 
 ## Updates and data
 
-- ChequeWorkbench checks GitHub Releases for stable updates at startup and asks before downloading. It verifies the release asset's SHA-256 before replacing the executable and restarting. You can also check manually from the Help menu.
+- Checkbook checks GitHub Releases for stable updates at startup and asks before downloading. It verifies the release asset's SHA-256 before replacing the executable and restarting. You can also check manually from the Help menu.
 - Keep the executable in a folder you can write to. If an update fails, download the replacement executable from Releases.
 - The SQLite database `cheques.sqlite3`, the custom Taiwan Cooperative Bank layout `cheque.lrf`, and other bank layouts under `templates` live in `%LOCALAPPDATA%\ChequeWorkbench`. Reopening a record selects its saved template. To back them up, close the app and copy that folder.
 

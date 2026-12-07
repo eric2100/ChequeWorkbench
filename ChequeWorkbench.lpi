@@ -9,7 +9,7 @@
         <MainUnitHasScaledStatement Value="True"/>
       </Flags>
       <SessionStorage Value="InProjectDir"/>
-      <Title Value="ChequeWorkbench"/>
+      <Title Value="Checkbook"/>
       <ResourceType Value="res"/>
       <UseXPManifest Value="True"/>
       <XPManifest>

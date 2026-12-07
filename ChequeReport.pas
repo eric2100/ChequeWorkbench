@@ -26,13 +26,14 @@ procedure PreviewCheque(const Template: string; const Entry: TCheque);
 procedure PreparePrintPreview(const Template, ImageFile: string; const Entry: TCheque;
   out Width, Height: Integer; out PreviewFields: TPreviewFields);
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
-  const PdfFile: string = ''): Boolean;
+  const PdfFile: string = ''; const PreferredPrinter: string = ''): Boolean;
 procedure DesignCheque(const Template: string);
 procedure VerifyReport(const Template, PreparedFile: string; const Entry: TCheque);
 
 implementation
 
-uses Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils, LR_Prntr,
+uses {$IFDEF WINDOWS}Windows, OSPrinters, WinUtilPrn,{$ENDIF}
+  Classes, SysUtils, Graphics, Printers, IntfGraphics, LazFileUtils, LR_Prntr,
   Controls, Forms, StdCtrls, ExtCtrls,
   PrintersDlgs, LR_Class, LR_Desgn, LR_View;
 
@@ -42,7 +43,7 @@ type
   TFieldPosition = record
     Name, LabelText: string;
     X, Y, W, H: Double;
-    FontHeight: Integer;
+    LegacyFontHeight: Integer;
   end;
   TFieldInjector = class(TComponent)
   public
@@ -58,17 +59,19 @@ type
   end;
 
 const
-  // Debug/Win32/gmoney.fr3 stores its A4 bounds in 96-DPI units.
-  OriginalFormatTag = 'ChequeWorkbench.TCB.DebugLayout';
+  // The current gmoney.fr3 uses A4 and stores the field bounds at 96 DPI.
+  OriginalFormatTag = 'Checkbook.TCB.FastReportLayout';
+  OldFormatTag = 'ChequeWorkbench.TCB.DebugLayout';
   Fields: array[TChequeField] of TFieldPosition = (
-    (Name:'C_DATE1'; LabelText:'存根日期'; X:457.32313; Y:84.48825; W:22.67718; H:105.82684; FontHeight:13),
-    (Name:'C_PEOPLE'; LabelText:'存根抬頭'; X:416.96877; Y:84.48825; W:26.45671; H:105.82684; FontHeight:13),
-    (Name:'C_MONEY'; LabelText:'存根金額'; X:343.93723; Y:85.26778; W:26.45671; H:102.04731; FontHeight:13),
-    (Name:'C_MEMO'; LabelText:'存根備註'; X:0; Y:0; W:0; H:0; FontHeight:16),
-    (Name:'L_DATE'; LabelText:'支票日期'; X:483.77984; Y:621.96104; W:26.45671; H:128.50402; FontHeight:16),
-    (Name:'L_PEOPLE'; LabelText:'支票抬頭'; X:466.88219; Y:378.07112; W:26.45671; H:419.52783; FontHeight:21),
-    (Name:'L_CMONEY_C'; LabelText:'中文金額'; X:432.08689; Y:378.07112; W:26.45671; H:419.52783; FontHeight:21),
-    (Name:'L_CMONEY_E'; LabelText:'數字金額'; X:397.07112; Y:378.07112; W:26.45671; H:340.1577; FontHeight:21));
+    (Name:'C_DATE1'; LabelText:'存根日期'; X:462.32313; Y:62.14966; W:22.67718; H:105.82684; LegacyFontHeight:13),
+    (Name:'C_PEOPLE'; LabelText:'存根抬頭'; X:421.96877; Y:62.14966; W:26.45671; H:124.72449; LegacyFontHeight:13),
+    (Name:'C_MONEY'; LabelText:'存根金額'; X:351.49629; Y:62.92919; W:26.45671; H:102.04731; LegacyFontHeight:13),
+    (Name:'C_MEMO'; LabelText:'存根備註'; X:279.68522; Y:63.03154; W:26.45671; H:143.62214; LegacyFontHeight:16),
+    (Name:'L_DATE'; LabelText:'支票日期'; X:486.00031; Y:601.06339; W:26.45671; H:170.07885; LegacyFontHeight:16),
+    (Name:'L_PEOPLE'; LabelText:'支票抬頭'; X:467.10266; Y:360.73253; W:26.45671; H:419.52783; LegacyFontHeight:21),
+    (Name:'L_CMONEY_C'; LabelText:'中文金額'; X:432.30736; Y:360.73253; W:26.45671; H:434.64595; LegacyFontHeight:21),
+    (Name:'L_CMONEY_E'; LabelText:'數字金額'; X:397.29159; Y:360.73253; W:26.45671; H:309.92146; LegacyFontHeight:21));
+  FastReportFontHeight = 16;
   RasterScale = 4;
   FastReportA4Width = 210 / 25.4 * 96;
   FastReportA4Height = 297 / 25.4 * 96;
@@ -91,7 +94,7 @@ begin
       Field.Kind := InputKinds[Legacy];
       Field.Key := CommonKeys[Field.Kind];
       Field.LabelText := CommonLabels[Field.Kind];
-      Field.OriginalFormat := View.Tag = OriginalFormatTag;
+      Field.OriginalFormat := (View.Tag = OriginalFormatTag) or (View.Tag = OldFormatTag);
       Exit(True);
     end;
   if not SameText(Copy(View.Name,1,6),'INPUT_') then Exit(False);
@@ -146,7 +149,7 @@ begin
     raise Exception.Create('版型沒有可填寫的欄位。請在設計器加入名稱以 INPUT_ 開頭的文字物件。');
   if OriginalFormat and not HasMemo then
   begin
-    // The supplied FastReport layout has no memo object, but records still store a memo.
+    // Copies of the older layout can still store a memo without a print object.
     Field := Default(TReportInput);
     Field.Kind := ikMemo;
     Field.RecordOnly := True;
@@ -157,7 +160,7 @@ begin
   end;
 end;
 
-procedure DrawTextField(View: TfrPictureView; const Caption: string);
+procedure DrawTextField(View: TfrPictureView; Page: TfrPage; const Caption: string);
 var
   Bitmap: TBitmap;
   Source, Rotated: TLazIntfImage;
@@ -184,19 +187,28 @@ begin
     FontHeight := 16*RasterScale;
     PadX := 2*RasterScale;
     PadY := 0;
-    if View.Tag = OriginalFormatTag then
+    if (View.Tag = OriginalFormatTag) or (View.Tag = OldFormatTag) then
     begin
       {$IFNDEF LINUX}
       Bitmap.Canvas.Font.Name := 'Arial';
       {$ENDIF}
-      for Field := Low(Field) to High(Field) do
-        if SameText(View.Name,Fields[Field].Name) then
-        begin
-          FontHeight := Round(Fields[Field].FontHeight*RasterScale*72/96);
-          Break;
-        end;
-      PadX := Round(2*RasterScale*72/96);
-      PadY := Round(RasterScale*72/96);
+      if View.Tag = OriginalFormatTag then
+      begin
+        FontHeight := Round(FastReportFontHeight * RasterScale * Page.PrnInfo.PgW / FastReportA4Width);
+        PadX := Round(2 * RasterScale * Page.PrnInfo.PgH / FastReportA4Height);
+        PadY := Round(RasterScale * Page.PrnInfo.PgW / FastReportA4Width);
+      end
+      else
+      begin
+        for Field := Low(Field) to High(Field) do
+          if SameText(View.Name,Fields[Field].Name) then
+          begin
+            FontHeight := Round(Fields[Field].LegacyFontHeight*RasterScale*72/96);
+            Break;
+          end;
+        PadX := Round(2*RasterScale*72/96);
+        PadY := Round(RasterScale*72/96);
+      end;
     end;
     Bitmap.Canvas.Font.Height := -FontHeight;
     Bitmap.Canvas.Font.Color := clBlack;
@@ -236,12 +248,12 @@ begin
   end;
   Page := Report.Pages.Add;
   Page.ChangePaper(9,2100,2970,poPortrait);
-  Page.UseMargins := False;
+  // Draw from the physical sheet origin, including on printers with hardware margins.
+  Page.UseMargins := True;
   ScaleX := Page.PrnInfo.PgW / FastReportA4Width;
   ScaleY := Page.PrnInfo.PgH / FastReportA4Height;
   for Field := Low(Field) to High(Field) do
   begin
-    if Field = StubMemoField then Continue;
     View := TfrPictureView.Create(Page);
     with Fields[Field] do
     begin
@@ -249,7 +261,7 @@ begin
       View.Tag := OriginalFormatTag;
       View.SetBounds(Round(X*ScaleX),Round(Y*ScaleY),Round((X+W)*ScaleX)-Round(X*ScaleX),
         Round((Y+H)*ScaleY)-Round(Y*ScaleY));
-      if DesignMode then DrawTextField(View,LabelText);
+      if DesignMode then DrawTextField(View,Page,LabelText);
     end;
   end;
 end;
@@ -328,7 +340,7 @@ begin
     View := TfrView(Report.Pages[0].Objects[I]);
     if not View.Visible or not ReadInput(View,Field) then Continue;
     if View is TfrPictureView then
-      DrawTextField(TfrPictureView(View),InputText(Field,Entry,True,Field.OriginalFormat))
+      DrawTextField(TfrPictureView(View),Report.Pages[0],InputText(Field,Entry,True,Field.OriginalFormat))
     else
       View.Memo.Clear;
   end;
@@ -488,10 +500,104 @@ begin
   end;
 end;
 
+{$IFDEF WINDOWS}
+function PrinterNamesHandle(Device: TPrinterDevice): HGLOBAL;
+const Driver: UnicodeString = 'WINSPOOL';
+var Names: PDevNames; Name, Port: UnicodeString; Data: PWideChar;
+begin
+  Name := UTF8Decode(Device.Name);
+  Port := UTF8Decode(Device.Port);
+  Result := GlobalAlloc(GHND,SizeOf(TDevNames) +
+    (Length(Driver)+Length(Name)+Length(Port)+3)*SizeOf(WideChar));
+  Names := PDevNames(GlobalLock(Result));
+  if Names = nil then
+  begin
+    if Result <> 0 then GlobalFree(Result);
+    RaiseLastOSError;
+  end;
+  try
+    Data := PWideChar(Names);
+    Names^.wDriverOffset := SizeOf(TDevNames) div SizeOf(WideChar);
+    Names^.wDeviceOffset := Names^.wDriverOffset + Length(Driver)+1;
+    Names^.wOutputOffset := Names^.wDeviceOffset + Length(Name)+1;
+    Move(PWideChar(Driver)^,Data[Names^.wDriverOffset],Length(Driver)*SizeOf(WideChar));
+    Move(PWideChar(Name)^,Data[Names^.wDeviceOffset],Length(Name)*SizeOf(WideChar));
+    if Port <> '' then
+      Move(PWideChar(Port)^,Data[Names^.wOutputOffset],Length(Port)*SizeOf(WideChar));
+  finally GlobalUnlock(Result); end;
+end;
+
+function SelectWindowsPrinter(OwnerWindow: PtrUInt; out Copies: Integer): Boolean;
+var Dialog: tagPD; Device: TPrinterDevice; Names: PDevNames;
+    Mode: PDeviceModeW; Selected: string; Error: DWORD; Index: Integer;
+begin
+  FillChar(Dialog,SizeOf(Dialog),0);
+  Dialog.lStructSize := SizeOf(Dialog);
+  Dialog.hwndOwner := OwnerWindow;
+  Dialog.Flags := PD_RETURNDC or PD_HIDEPRINTTOFILE or PD_NOSELECTION or PD_NOPAGENUMS;
+  Dialog.nMinPage := 1;
+  Dialog.nMaxPage := 1;
+  Dialog.nFromPage := 1;
+  Dialog.nToPage := 1;
+  Dialog.nCopies := 1;
+  Device := TPrinterDevice(Printer.Printers.Objects[Printer.PrinterIndex]);
+  // DEVMODE truncates long queue names, including redirected printers. Pass DEVNAMES too.
+  Dialog.hDevNames := PrinterNamesHandle(Device);
+  try
+    if Device.DevModeW <> nil then
+    begin
+      Dialog.hDevMode := GlobalAlloc(GHND,Device.DevModeSize);
+      Mode := PDeviceModeW(GlobalLock(Dialog.hDevMode));
+      if Mode = nil then RaiseLastOSError;
+      try
+        Move(Device.DevModeW^,Mode^,Device.DevModeSize);
+        Mode^.dmCopies := 1;
+      finally GlobalUnlock(Dialog.hDevMode); end;
+    end;
+    Result := WinUtilPrn.PrintDlgW(@Dialog);
+    if not Result then
+    begin
+      Error := WinUtilPrn.CommDlgExtendedError;
+      if Error <> 0 then
+        raise Exception.CreateFmt('無法開啟 Windows 列印對話框（錯誤 %x）。',[Error]);
+      Exit;
+    end;
+    Names := PDevNames(GlobalLock(Dialog.hDevNames));
+    if Names = nil then RaiseLastOSError;
+    try
+      Selected := UTF8Encode(UnicodeString(PWideChar(Names)+Names^.wDeviceOffset));
+    finally GlobalUnlock(Dialog.hDevNames); end;
+    Index := Printer.Printers.IndexOf(Selected);
+    if Index < 0 then raise Exception.Create('目前選用的印表機已不在清單中。請重新選擇。');
+    Printer.PrinterIndex := Index;
+    Device := TPrinterDevice(Printer.Printers.Objects[Printer.PrinterIndex]);
+    Copies := Dialog.nCopies;
+    if Dialog.hDevMode <> 0 then
+    begin
+      Mode := PDeviceModeW(GlobalLock(Dialog.hDevMode));
+      if Mode = nil then RaiseLastOSError;
+      try
+        if (Device.DevModeW <> nil) and (Device.DevModeSize = Mode^.dmSize+Mode^.dmDriverExtra) then
+          Move(Mode^,Device.DevModeW^,Device.DevModeSize);
+        if Copies <= 1 then Copies := Mode^.dmCopies;
+      finally GlobalUnlock(Dialog.hDevMode); end;
+    end;
+    if Copies < 1 then Copies := 1;
+    Printer.Copies := Copies;
+    TWinPrinter(Printer).Handle := Dialog.hDC;
+    Dialog.hDC := 0;
+  finally
+    if Dialog.hDevNames <> 0 then GlobalFree(Dialog.hDevNames);
+    if Dialog.hDevMode <> 0 then GlobalFree(Dialog.hDevMode);
+    if Dialog.hDC <> 0 then WinUtilPrn.DeleteDC(Dialog.hDC);
+  end;
+end;
+{$ENDIF}
+
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
-  const PdfFile: string): Boolean;
-var Report: TfrReport; Dialog: TPrintDialog; Copies, InitialPrinter, PdfPrinter: Integer;
-    {$IFDEF WINDOWS}PreviousHandle: PtrUInt;{$ENDIF}
+  const PdfFile, PreferredPrinter: string): Boolean;
+var Report: TfrReport; Copies, InitialPrinter, SelectedIndex: Integer;
+    {$IFNDEF WINDOWS}Dialog: TPrintDialog;{$ENDIF}
 begin
   Result := False;
   if Printer.Printers.Count = 0 then
@@ -509,6 +615,15 @@ begin
     Copies := 1;
     if PdfFile = '' then
     begin
+      if PreferredPrinter <> '' then
+      begin
+        SelectedIndex := Printer.Printers.IndexOf(PreferredPrinter);
+        if SelectedIndex < 0 then raise Exception.Create('目前選用的印表機已不在清單中。請重新選擇。');
+        if Printer.PrinterIndex <> SelectedIndex then Printer.PrinterIndex := SelectedIndex;
+      end;
+      {$IFDEF WINDOWS}
+      if not SelectWindowsPrinter(OwnerWindow,Copies) then Exit;
+      {$ELSE}
       Dialog := TPrintDialog.Create(nil);
       try
         Dialog.MinPage := 1;
@@ -517,26 +632,16 @@ begin
         Dialog.ToPage := 1;
         Dialog.Copies := 1;
         {$IFDEF LINUX}Dialog.Title := '列印';{$ENDIF}
-        {$IFDEF WINDOWS}
-        // The bridge has no visible main form. Keep the dialog above the Avalonia preview.
-        PreviousHandle := Application.Handle;
-        if OwnerWindow <> 0 then Application.Handle := OwnerWindow;
-        try
-          if not Dialog.Execute then Exit;
-        finally
-          Application.Handle := PreviousHandle;
-        end;
-        {$ELSE}
         if not Dialog.Execute then Exit;
-        {$ENDIF}
         Copies := Dialog.Copies;
       finally Dialog.Free; end;
+      {$ENDIF}
     end
     else
     begin
-      PdfPrinter := Printer.Printers.IndexOf('Microsoft Print to PDF');
-      if PdfPrinter < 0 then raise Exception.Create('找不到 Microsoft Print to PDF。');
-      Printer.PrinterIndex := PdfPrinter;
+      SelectedIndex := Printer.Printers.IndexOf('Microsoft Print to PDF');
+      if SelectedIndex < 0 then raise Exception.Create('找不到 Microsoft Print to PDF。');
+      Printer.PrinterIndex := SelectedIndex;
     end;
 
     Prn.Printer := Printer;

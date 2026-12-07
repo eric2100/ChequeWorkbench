@@ -24,8 +24,8 @@ internal sealed partial class WorkbenchWindow
     private readonly Border paneDivider = new() { Classes = { "divider" } };
     private readonly Border compactNavigation = new() { IsVisible = false, Classes = { "paper", "rule" } };
     private readonly Border toolbar = new() { Classes = { "paper", "rule", "toolbar" } };
-    private readonly RadioButton editorTab = new() { Content = KeyboardShortcuts.Label("填寫支票", '1'), IsChecked = true, GroupName = "Workspace" };
-    private readonly RadioButton archiveTab = new() { Content = KeyboardShortcuts.Label("支票紀錄", '2'), GroupName = "Workspace" };
+    private readonly RadioButton editorTab = new() { Content = "填寫支票", IsChecked = true, GroupName = "Workspace" };
+    private readonly RadioButton archiveTab = new() { Content = "支票紀錄", GroupName = "Workspace" };
     private readonly TextBlock recordCount = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock emptyTitle = Heading("尚無支票紀錄", 17);
     private readonly TextBlock emptyHint = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
@@ -40,16 +40,6 @@ internal sealed partial class WorkbenchWindow
 
     private void ComposeWorkspace()
     {
-        var productTitle = Heading("支票套印", 24, 1);
-        productTitle.Foreground = Brushes.White;
-        var masthead = new Border
-        {
-            Classes = { "masthead" },
-            Child = productTitle
-        };
-        DockPanel.SetDock(masthead, Dock.Top);
-        shell.Children.Add(masthead);
-
         toolbar.BorderThickness = new Thickness(0, 0, 0, 1);
         toolbar.Child = CreateToolbar();
         DockPanel.SetDock(toolbar, Dock.Top);
@@ -116,13 +106,11 @@ internal sealed partial class WorkbenchWindow
 
         var helpMenu = new MenuFlyout();
         helpMenu.Items.Add(MenuAction("檢查更新", "Ctrl+Shift+U", 'U', () => CheckUpdate(true)));
-        helpMenu.Items.Add(MenuAction("鍵盤快捷鍵", "F1", 'J', () => ShowShortcutHelp(this, shortcuts)));
-        helpMenu.Items.Add(MenuAction("開啟專案網站", "Ctrl+Shift+G", 'G', () => { LaunchRepository(); return Task.CompletedTask; }));
-        helpMenu.Items.Add(MenuAction("關於支票套印", "Alt+A", 'A', async () =>
+        helpMenu.Items.Add(MenuAction($"關於{App.DisplayName}", "Alt+A", 'A', async () =>
         {
             var platform = OperatingSystem.IsLinux() ? "Ubuntu x64" : "Windows x64";
-            await Ask("關於支票套印", $"版本 {AppUpdate.Version}　•　{platform}", "關閉",
-                details: DialogLink("GitHub 專案", Repository));
+            await Ask($"關於{App.DisplayName}", $"{App.EnglishName} · v{AppUpdate.Version}\n{platform}", "關閉",
+                details: DialogLink("GitHub 專案", App.RepositoryUrl));
         }));
         var help = FlyoutCommand("說明", "Alt+H", 'H', helpMenu);
 
@@ -131,7 +119,7 @@ internal sealed partial class WorkbenchWindow
         toolbar.Children.Add(help);
         toolbar.Children.Add(new TextBlock
         {
-            Text = KeyboardShortcuts.Label("銀行版型", 'B'),
+            Text = "銀行版型",
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 12, 0)
@@ -149,19 +137,19 @@ internal sealed partial class WorkbenchWindow
         DockPanel.SetDock(editTitle, Dock.Top);
         editor.Children.Add(editTitle);
 
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8 };
-        actions.Children.Add(new StackPanel
+        var actions = new WrapPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            Children = { Command("新增支票", "＋", "Ctrl+N", 'N', New), Command("儲存紀錄", "✓", "Ctrl+S", 'S', Save) }
-        });
+            Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        actions.Children.Add(Command("新增支票", "＋", "Ctrl+N", 'N', New));
+        actions.Children.Add(Command("儲存紀錄", "✓", "Ctrl+S", 'S', Save));
         var direct = Command("直接列印", null, "Ctrl+Shift+P", 'D', DirectPrint);
-        var preview = Command("預覽與列印", "⎙", "Ctrl+P", 'P', ShowPrintPreview);
+        var preview = Command("預覽與列印", "⎙", "Ctrl+P", 'P', ShowPrintPreview, showKey: true);
         preview.Classes.Add("primary");
         actions.Children.Add(new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            Children = { direct, preview }
+            Orientation = Orientation.Horizontal, Spacing = 8, Children = { direct, preview }
         });
         var editorFooter = new Border
         {
@@ -243,9 +231,9 @@ internal sealed partial class WorkbenchWindow
     private Control CreateStatusBar()
     {
         var bar = new DockPanel();
-        var singleKey = shortcuts.CreateSingleKeyButton();
-        DockPanel.SetDock(singleKey, Dock.Right);
-        bar.Children.Add(singleKey);
+        var keyboard = shortcuts.CreateKeyboardButton();
+        DockPanel.SetDock(keyboard, Dock.Right);
+        bar.Children.Add(keyboard);
         errorDetails = Command("錯誤詳細資料", null, "Alt+E", 'E', ShowErrorDetails, () => diagnostic is not null);
         errorDetails.IsVisible = false;
         errorDetails.Margin = new Thickness(8, 0, 0, 0);
@@ -430,18 +418,19 @@ internal sealed partial class WorkbenchWindow
         };
     }
 
-    private Button Command(string label, string? symbol, char letter, Func<Task> action)
+    private Button Command(string label, string? symbol, Func<Task> action, char? visibleKey = null)
     {
-        var text = KeyboardShortcuts.Label(label, letter);
+        var text = visibleKey is { } letter ? KeyboardShortcuts.Label(label, letter) : label;
         var button = new Button { Content = symbol is null ? text : CommandLabel(text, symbol), Classes = { "command" } };
         AutomationProperties.SetName(button, label);
         button.Click += async (_, _) => await Run(action);
         return button;
     }
 
-    private Button Command(string label, string? symbol, string keys, char letter, Func<Task> action, Func<bool>? available = null)
+    private Button Command(string label, string? symbol, string keys, char letter, Func<Task> action,
+        Func<bool>? available = null, bool showKey = false)
     {
-        var button = Command(label, symbol, letter, action);
+        var button = Command(label, symbol, action, showKey ? letter : null);
         shortcuts.Add(keys, label, () => _ = Run(action), button, available, letter: letter);
         return button;
     }
@@ -463,7 +452,7 @@ internal sealed partial class WorkbenchWindow
 
     private Button FlyoutCommand(string label, string keys, char letter, MenuFlyout flyout)
     {
-        var button = new Button { Content = KeyboardShortcuts.Label(label, letter) + "  ▾", Classes = { "command" }, Flyout = flyout };
+        var button = new Button { Content = label + "  ▾", Classes = { "command", "quiet" }, Flyout = flyout };
         AutomationProperties.SetName(button, label);
         shortcuts.Add(keys, label, () =>
         {
@@ -476,7 +465,7 @@ internal sealed partial class WorkbenchWindow
     private MenuItem MenuAction(string label, string keys, char letter, Func<Task> action)
     {
         var gesture = KeyGesture.Parse(keys);
-        var item = new MenuItem { Header = KeyboardShortcuts.Label(label, letter), InputGesture = gesture, HotKey = gesture };
+        var item = new MenuItem { Header = label, InputGesture = gesture, HotKey = gesture };
         AutomationProperties.SetName(item, label);
         shortcuts.Add(keys, label, () =>
         {

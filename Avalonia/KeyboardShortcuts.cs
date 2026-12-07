@@ -18,7 +18,7 @@ internal sealed class KeyboardShortcuts
     private readonly List<Shortcut> shortcuts = new();
     private readonly Window window;
     private readonly Func<bool>? available;
-    private bool choosingKey;
+    private bool keyboardOpen;
 
     public KeyboardShortcuts(Window window, Func<bool>? available = null)
     {
@@ -49,38 +49,40 @@ internal sealed class KeyboardShortcuts
         if (control is not null) SetHint(control, display ?? keys, letter: letter);
     }
 
-    public string Help => string.Join('\n', shortcuts.Select(item => $"{Describe(item.Keys, item.Letter)}　{item.Label}"));
-
-    public Button CreateSingleKeyButton()
+    public Button CreateKeyboardButton()
     {
-        var button = new Button { Content = Label("單鍵操作", 'K'), Classes = { "command" } };
-        AutomationProperties.SetName(button, "單鍵操作");
-        button.Click += async (_, _) => await ChooseSingleKey();
-        Add("F10", "單鍵操作", () => _ = ChooseSingleKey(), button, alternatives: ["Alt+K"]);
-        SetHint(button, "F10", "遠端無法傳送組合鍵時，可先開啟這個視窗。", 'K');
+        var button = new Button { Content = "鍵盤操作", Classes = { "command", "quiet" } };
+        AutomationProperties.SetName(button, "鍵盤操作");
+        button.Click += async (_, _) => await ShowKeyboard();
+        Add("F1", "鍵盤操作", () => _ = ShowKeyboard(), button, alternatives: ["F10", "Alt+K"]);
+        SetHint(button, "F1", "查詢快捷鍵，或輸入代號執行。", 'K');
         return button;
     }
 
-    private async Task ChooseSingleKey()
+    private async Task ShowKeyboard()
     {
-        if (choosingKey || available?.Invoke() == false) return;
-        var choices = shortcuts.Where(item => item.Letter is not null && item.Available?.Invoke() != false).ToArray();
+        if (keyboardOpen || available?.Invoke() == false) return;
+        var choices = shortcuts.Where(item => item.Available?.Invoke() != false).ToArray();
         var dialog = new Window
         {
-            Title = "單鍵操作", Width = 410, SizeToContent = SizeToContent.Height, CanResize = false,
+            Title = "鍵盤操作", Width = Math.Clamp(window.Bounds.Width - 24, 380, 520),
+            SizeToContent = SizeToContent.Height, CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Classes = { "workbench" }
         };
-        var input = new TextBox { PlaceholderText = "例如 P" };
+        var input = new TextBox { PlaceholderText = "例如 P", MinHeight = 44 };
         AutomationProperties.SetName(input, "輸入按鈕代號");
-        var message = new TextBlock { Text = "輸入下列一個英文字母或數字。執行後會自動關閉。", TextWrapping = TextWrapping.Wrap };
+        var message = new TextBlock { Text = "輸入代號即可執行功能。", TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
+        var rows = new StackPanel();
+        foreach (var item in choices) rows.Children.Add(ShortcutRow(item.Letter?.ToString() ?? "", item.Label, Describe(item.Keys, item.Letter)));
         var list = new ScrollViewer
         {
-            MaxHeight = 230, Focusable = true,
-            Content = new SelectableTextBlock { Text = string.Join('\n', choices.Select(item => $"{item.Letter}　{item.Label}")) }
+            MaxHeight = 256, Focusable = true, Content = rows
         };
-        var cancel = new Button { Content = Label("取消", 'X'), IsCancel = true, Classes = { "command" } };
-        AutomationProperties.SetName(cancel, "取消");
-        SetHint(cancel, "Esc", letter: 'X');
+        AutomationProperties.SetName(list, "快捷鍵清單");
+        var cancel = new Button { Content = "關閉", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Classes = { "command" } };
+        AutomationProperties.SetName(cancel, "關閉");
+        SetHint(cancel, "Esc");
         cancel.HotKey = KeyGesture.Parse("Alt+X");
         cancel.Click += (_, _) => dialog.Close();
         input.TextChanged += (_, _) =>
@@ -90,15 +92,34 @@ internal sealed class KeyboardShortcuts
             if (selected is null) message.Text = "沒有這個代號。請刪除後重新輸入。";
             else dialog.Close(selected);
         };
-        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children = { message, input, list, cancel } };
+        var header = ShortcutRow("代號", "功能", "快捷鍵");
+        var table = new StackPanel { Children = { header, list } };
+        dialog.Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children = { message, input, table, cancel } };
         dialog.Opened += (_, _) => input.Focus();
 
-        choosingKey = true;
+        keyboardOpen = true;
         Shortcut? shortcut;
         try { shortcut = await dialog.ShowDialog<Shortcut?>(window); }
-        finally { choosingKey = false; }
+        finally { keyboardOpen = false; }
         if (shortcut is not null && shortcut.Available?.Invoke() != false && available?.Invoke() != false)
             shortcut.Invoke();
+    }
+
+    private static Control ShortcutRow(string code, string action, string keys)
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("42,*,124"), ColumnSpacing = 12 };
+        var codeCell = new TextBlock { Text = code, FontWeight = FontWeight.SemiBold };
+        var actionCell = new TextBlock { Text = action, TextWrapping = TextWrapping.Wrap };
+        var keyCell = new TextBlock { Text = keys, Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(actionCell, 1);
+        Grid.SetColumn(keyCell, 2);
+        row.Children.Add(codeCell);
+        row.Children.Add(actionCell);
+        row.Children.Add(keyCell);
+        return new Border
+        {
+            BorderThickness = new Thickness(0, 0, 0, 1), Classes = { "rule" }, Padding = new Thickness(4, 6), Child = row
+        };
     }
 
     public static string Label(string label, char letter) => $"{label} (&{letter})";

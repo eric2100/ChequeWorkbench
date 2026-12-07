@@ -23,7 +23,8 @@ begin
   {$IFDEF WINDOWS}
   Stream := TResourceStream.Create(HInstance, ResourceName, RT_RCDATA);
   {$ELSE}
-  Stream := TFileStream.Create(ExtractFilePath(ParamStr(0))+'languages'+PathDelim+FileName,fmOpenRead);
+  Stream := TFileStream.Create(ExtractFilePath(ParamStr(0))+'languages'+PathDelim+FileName,
+    fmOpenRead or fmShareDenyNone);
   {$ENDIF}
   try
     Catalog := TPOFile.Create(Stream);
