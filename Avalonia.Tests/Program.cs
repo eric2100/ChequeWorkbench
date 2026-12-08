@@ -87,8 +87,9 @@ static async Task VerifyPreview(string folder)
         submittedSettings = settings;
         return Task.FromResult(calls == 2 ? new PrintResult(true, defaultPrinter) : new PrintResult(false, null));
     }, name => Task.FromResult(name == otherPrinter
-        ? new PrinterMedium[] { new("285", "厚紙1（106–169 g/m²）"), new("280", "厚紙2（170–256 g/m²）") }
-        : []));
+        ? new PrinterOptions([new("285", "厚紙1（106–169 g/m²）"), new("280", "厚紙2（170–256 g/m²）")],
+            [new("257", "外送紙匣"), new("1", "紙匣 1")])
+        : new PrinterOptions([], [])));
     window.Show();
     await Task.Delay(50);
     var printer = Named<ComboBox>(window, "印表機");
@@ -114,7 +115,9 @@ static async Task VerifyPreview(string folder)
     var direct = Named<CheckBox>(window, "直接列印");
     var color = Named<ComboBox>(window, "色彩");
     var media = Named<ComboBox>(window, "紙張種類");
-    Require(window, media.IsEnabled && media.Items.OfType<PrinterMedium>().Any(option => option.Key == "280"));
+    var tray = Named<ComboBox>(window, "紙匣");
+    Require(window, media.IsEnabled && media.Items.OfType<PrinterChoice>().Any(option => option.Key == "280"));
+    Require(window, tray.IsEnabled && tray.Items.OfType<PrinterChoice>().Any(option => option.Label == "外送紙匣"));
     Require(window, AutomationProperties.GetAcceleratorKey(zoom) == "Alt+Z"
         && AutomationProperties.GetAcceleratorKey(direct) == "Alt+D"
         && AutomationProperties.GetAcceleratorKey(details) == "Alt+T"
@@ -165,6 +168,10 @@ static async Task VerifyPreview(string folder)
     Press(window, Key.Escape);
     Require(window, window.IsVisible);
     zoom.IsDropDownOpen = false;
+    tray.IsDropDownOpen = true;
+    Press(window, Key.Escape);
+    Require(window, window.IsVisible);
+    tray.IsDropDownOpen = false;
     Press(window, Key.F1);
     await Task.Delay(40);
     var shortcutHelp = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤操作");
@@ -173,17 +180,19 @@ static async Task VerifyPreview(string folder)
     Press(shortcutHelp, Key.Escape);
     Press(window, Key.P, KeyModifiers.Control);
     Require(window, calls == 1 && printedTo is otherPrinter && HasText(window, "已取消列印。")
-        && submittedSettings == new PrintSettings(false, "", ""));
+        && submittedSettings == new PrintSettings(false, "", "", ""));
     Press(window, Key.D, KeyModifiers.Alt);
     Require(window, direct.IsChecked == true);
     color.SelectedIndex = 1;
     media.SelectedIndex = 2;
+    tray.SelectedIndex = 1;
     window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Alt);
     Require(window, calls == 2 && printedTo is otherPrinter && window.SelectedPrinter is defaultPrinter
-        && submittedSettings == new PrintSettings(true, "mono", "280"));
+        && submittedSettings == new PrintSettings(true, "mono", "280", "257"));
+    Require(window, !tray.IsEnabled && tray.SelectedIndex == 0);
     await SelectSingleKey(window, "p");
     Require(window, calls == 3 && printedTo is defaultPrinter && window.OwnedWindows.Count == 0
-        && submittedSettings == new PrintSettings(true, "mono", ""));
+        && submittedSettings == new PrintSettings(true, "mono", "", ""));
     Press(window, Key.Escape);
     Require(window, !window.IsVisible);
 
@@ -452,18 +461,27 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
     var body = "## 調整項目\n" + string.Join('\n', Enumerable.Repeat("- 保留原有版型", 32));
     var assetNames = new Dictionary<AppUpdate.Distribution, string>
     {
-        [AppUpdate.Distribution.Windows] = "ChequeWorkbench-Avalonia-win-x64.exe",
+        [AppUpdate.Distribution.Windows] = "Checkbook-Avalonia-win-x64.exe",
         [AppUpdate.Distribution.UbuntuPortable] = "ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz",
         [AppUpdate.Distribution.UbuntuDeb] = "chequeworkbench_99.2.0_amd64.deb"
     };
     var assets = assetNames.Values.Select(name => new { name, size = 3, digest }).ToList();
     assets.Insert(0, new { name = "chequeworkbench_99.1.0_amd64.deb", size = 3, digest });
+    const string legacyWindows = "ChequeWorkbench-Avalonia-win-x64.exe";
+    assets.Insert(0, new { name = legacyWindows, size = 3, digest });
     var json = JsonSerializer.Serialize(new { tag_name = "v99.2.0", body, assets });
     foreach (var (distribution, name) in assetNames)
     {
         var selected = AppUpdate.ReadRelease(json, distribution);
         Require(window, selected?.Asset == name && selected.PackageVersion == "99.2.0");
     }
+    var windows = AppUpdate.Distribution.Windows;
+    var windowsName = assetNames[windows];
+    Require(window, AppUpdate.ReadRelease(json.Replace(windowsName, "unused.exe"), windows)?.Asset == legacyWindows);
+    Require(window, AppUpdate.ReadRelease(json.Replace(legacyWindows, "unused.exe"), windows)?.Asset == windowsName);
+    Require(window, AppUpdate.IsWindowsUpdateTarget(windowsName)
+        && AppUpdate.IsWindowsUpdateTarget(legacyWindows.ToUpperInvariant())
+        && !AppUpdate.IsWindowsUpdateTarget("unused.exe"));
     var deb = AppUpdate.Distribution.UbuntuDeb;
     var debName = assetNames[deb];
     Require(window, AppUpdate.ReadRelease(json.Replace(debName, "chequeworkbench_99.2.0_arm64.deb"), deb) is null);

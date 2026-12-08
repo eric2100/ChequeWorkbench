@@ -646,7 +646,7 @@ end;
 function PrintCheque(const Template: string; const Entry: TCheque; OwnerWindow: PtrUInt;
   const PdfFile, PreferredPrinter: string; Options: PChequePrintOptions): Boolean;
 var Report: TfrReport; Copies, InitialPrinter, SelectedIndex: Integer;
-    Paper: TChequePaper; Direct: Boolean;
+    Paper: TChequePaper; DefaultOptions: TChequePrintOptions;
     {$IFNDEF WINDOWS}Dialog: TPrintDialog;{$ENDIF}
 begin
   Result := False;
@@ -654,15 +654,19 @@ begin
     raise Exception.Create('這台電腦還沒有可用的印表機。');
   Report := TfrReport.Create(nil);
   try
-    Direct := Assigned(Options) and Options^.Direct;
-    if Direct and (PreferredPrinter = '') and (PdfFile = '') then
+    if Options = nil then
+    begin
+      DefaultOptions := Default(TChequePrintOptions);
+      Options := @DefaultOptions;
+    end;
+    if Options^.Direct and (PreferredPrinter = '') and (PdfFile = '') then
       raise Exception.Create('請先選擇要直接列印的印表機。');
     if Template <> '' then
     begin
       // Loading a saved layout can select the printer stored in the template.
       InitialPrinter := Printer.PrinterIndex;
       LoadLayout(Report,Template,False);
-      if Assigned(Options) and (Report.Pages.Count = 1) then Paper := ReportPaper(Report.Pages[0],Template);
+      if Report.Pages.Count = 1 then Paper := ReportPaper(Report.Pages[0],Template);
       if Printer.PrinterIndex <> InitialPrinter then Printer.PrinterIndex := InitialPrinter;
     end;
 
@@ -675,7 +679,7 @@ begin
         if SelectedIndex < 0 then raise Exception.Create('目前選用的印表機已不在清單中。請重新選擇。');
         if Printer.PrinterIndex <> SelectedIndex then Printer.PrinterIndex := SelectedIndex;
       end;
-      if not Direct then
+      if not Options^.Direct then
       begin
         {$IFDEF WINDOWS}
         if not SelectWindowsPrinter(OwnerWindow,Copies) then Exit;
@@ -701,19 +705,16 @@ begin
       Printer.PrinterIndex := SelectedIndex;
     end;
 
-    if Assigned(Options) and (Options^.Media <> '') and (PdfFile = '') and (PreferredPrinter <> Printer.PrinterName) then
-      raise Exception.Create('目前的紙張類型屬於另一台印表機。請在預覽中切換印表機後再選紙張。');
+    if ((Options^.Media <> '') or (Options^.Tray <> ''))
+      and (PdfFile = '') and (PreferredPrinter <> Printer.PrinterName) then
+      raise Exception.Create('請先在預覽切換印表機，再選擇這台印表機的紙匣或紙張種類。');
     Prn.Printer := Printer;
     if Template = '' then LoadLayout(Report,Template,False);
     PrepareLoadedCheque(Report,Entry);
     if PdfFile <> '' then Printer.FileName := PdfFile;
     try
-      if Assigned(Options) then
-      begin
-        if Template = '' then Paper := ReportPaper(Report.Pages[0],Template);
-        PrintConfiguredReport(Report,Copies,Paper,Options^);
-      end
-      else Report.PrintPreparedReport('1',Copies);
+      if Template = '' then Paper := ReportPaper(Report.Pages[0],Template);
+      PrintConfiguredReport(Report,Copies,Paper,Options^);
       Result := True;
     finally
       if PdfFile <> '' then Printer.FileName := '';

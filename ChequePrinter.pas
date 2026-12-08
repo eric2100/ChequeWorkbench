@@ -13,28 +13,29 @@ type
   end;
   TChequePrintOptions = record
     Direct: Boolean;
-    Color, Media: string;
+    Color, Media, Tray: string;
   end;
   PChequePrintOptions = ^TChequePrintOptions;
-  TPrinterMedium = record
+  TPrinterChoice = record
     Key, LabelText: string;
   end;
-  TPrinterMedia = array of TPrinterMedium;
+  TPrinterChoices = array of TPrinterChoice;
 
 function ReportPaper(Page: TfrPage; const Template: string): TChequePaper;
-function ReadPrinterMedia: TPrinterMedia;
+function ReadPrinterMedia: TPrinterChoices;
+function ReadPrinterTrays: TPrinterChoices;
 procedure ConfigureChequePrinter(const Paper: TChequePaper; const Options: TChequePrintOptions);
 procedure CheckPhysicalPaper(const Paper: TChequePaper; const Info: TfrPrnInfo);
 
 implementation
 
-uses SysUtils, Classes, LR_Prntr, LazUTF8
+uses SysUtils, Classes, TypInfo, LR_Prntr, LazUTF8
   {$IFDEF WINDOWS}, Windows, OSPrinters, WinUtilPrn{$ENDIF}
   {$IFDEF LINUX}, Types, OSPrinters{$ENDIF};
 
 function ReportPaper(Page: TfrPage; const Template: string): TChequePaper;
 const PagePath = 'LazReport/Pages/Page1/';
-var Config: TLrXMLConfig; Width, Height: Integer; Units: TlrPaperUnits;
+var Config: TLrXMLConfig; Width, Height, Orientation: Integer; Units: TlrPaperUnits;
 begin
   Result.Code := Page.pgSize;
   Result.Orientation := Page.Orientation;
@@ -51,13 +52,15 @@ begin
       Result.Code := Config.GetValue(PagePath+'PgSize/Value',Result.Code);
       Width := Config.GetValue(PagePath+'Width/Value',Width);
       Height := Config.GetValue(PagePath+'Height/Value',Height);
+      Orientation := GetEnumValue(TypeInfo(TPrinterOrientation),Config.GetValue(PagePath+'Orientation/Value',''));
+      if Orientation >= 0 then Result.Orientation := TPrinterOrientation(Orientation);
       if Config.GetValue('LazReport/Pages/PrintToDefault/Value',False) then Units := puTenthsMM
       else Units := puPoints;
     finally Config.Free; end;
   end;
   if Result.Code = 9 then
   begin
-    if Result.Orientation = poLandscape then
+    if Result.Orientation in [poLandscape,poReverseLandscape] then
     begin
       Result.Width10 := 2970;
       Result.Height10 := 2100;
@@ -80,8 +83,8 @@ begin
   end;
 end;
 
-procedure AddMedium(var Choices: TPrinterMedia; const Key, LabelText: string);
-var Choice: TPrinterMedium; Index: Integer;
+procedure AddChoice(var Choices: TPrinterChoices; const Key, LabelText: string);
+var Choice: TPrinterChoice; Index: Integer;
 begin
   if LabelText = '' then Exit;
   for Choice in Choices do
@@ -92,8 +95,16 @@ begin
   Choices[Index].LabelText := LabelText;
 end;
 
+procedure RequireChoice(const Choices: TPrinterChoices; const Key, ErrorText: string);
+var Choice: TPrinterChoice;
+begin
+  for Choice in Choices do
+    if Choice.Key = Key then Exit;
+  raise Exception.Create(ErrorText);
+end;
+
 {$IFDEF WINDOWS}
-function ReadPrinterMedia: TPrinterMedia;
+function ReadPrinterMedia: TPrinterChoices;
 const MediaNames = 34; MediaCodes = 35;
 type TMediaName = array[0..63] of WideChar;
 var Device: TPrinterDevice; Name, Port, Medium: UnicodeString; Names: array of TMediaName; Codes: array of DWORD;
@@ -116,14 +127,41 @@ begin
     J := 0;
     while (J < 64) and (Names[I][J] <> #0) do Inc(J);
     SetString(Medium,PWideChar(@Names[I][0]),J);
-    AddMedium(Result,IntToStr(Codes[I]),UTF8Encode(Medium));
+    AddChoice(Result,IntToStr(Codes[I]),UTF8Encode(Medium));
+  end;
+end;
+
+function ReadPrinterTrays: TPrinterChoices;
+type TBinName = array[0..23] of WideChar;
+var Device: TPrinterDevice; Name, Port, LabelText: UnicodeString;
+    Names: array of TBinName; Codes: array of Word;
+    Count, I, J: Integer;
+begin
+  Result := nil;
+  if Printer.PrinterIndex < 0 then Exit;
+  Device := TPrinterDevice(Printer.Printers.Objects[Printer.PrinterIndex]);
+  Name := UTF8Decode(Device.Name);
+  Port := UTF8Decode(Device.Port);
+  Count := DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),DC_BINNAMES,nil,Device.DevModeW);
+  if (Count < 1) or (Count > 4096) then Exit;
+  if DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),DC_BINS,nil,Device.DevModeW) <> Count then Exit;
+  SetLength(Names,Count);
+  SetLength(Codes,Count);
+  if DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),DC_BINNAMES,PWideChar(@Names[0]),Device.DevModeW) <> Count then Exit;
+  if DeviceCapabilitiesW(PWideChar(Name),PWideChar(Port),DC_BINS,PWideChar(@Codes[0]),Device.DevModeW) <> Count then Exit;
+  for I := 0 to Count-1 do
+  begin
+    J := 0;
+    while (J < Length(Names[I])) and (Names[I][J] <> #0) do Inc(J);
+    SetString(LabelText,PWideChar(@Names[I][0]),J);
+    AddChoice(Result,IntToStr(Codes[I]),UTF8Encode(LabelText));
   end;
 end;
 
 procedure ConfigureWindows(const Paper: TChequePaper; const Options: TChequePrintOptions; Custom: Boolean);
 var Device: TPrinterDevice; Mode, Accepted: PDeviceModeW; Name, Port: UnicodeString;
     Handle: THandle; PhysicalWidth, PhysicalHeight, Color, MinSize, MaxSize: Integer; Media: DWORD; DC: HDC;
-    Choice: TPrinterMedium; HasMedia: Boolean;
+    Tray: Word; Orientation: SmallInt;
 begin
   // Loading a custom template leaves a cached paper rectangle in LCL.
   // Read the real device rectangle after applying the driver settings.
@@ -133,11 +171,23 @@ begin
   if Mode = nil then raise Exception.Create('無法讀取這台印表機的列印設定。');
   Name := UTF8Decode(Device.Name);
   Port := UTF8Decode(Device.Port);
+  Orientation := DMORIENT_PORTRAIT;
+  if Paper.Orientation in [poLandscape,poReverseLandscape] then Orientation := DMORIENT_LANDSCAPE;
+  Mode^.dmFields := Mode^.dmFields or DM_ORIENTATION;
+  Mode^.dmOrientation := Orientation;
+  Tray := 0;
+  if Options.Tray <> '' then
+  begin
+    RequireChoice(ReadPrinterTrays,Options.Tray,'這台印表機未提供所選紙匣。');
+    Tray := StrToInt(Options.Tray);
+    Mode^.dmFields := Mode^.dmFields or DM_DEFAULTSOURCE;
+    Mode^.dmDefaultSource := SmallInt(Tray);
+  end;
   if Custom then
   begin
     PhysicalWidth := Paper.Width10;
     PhysicalHeight := Paper.Height10;
-    if Paper.Orientation = poLandscape then
+    if Orientation = DMORIENT_LANDSCAPE then
     begin
       PhysicalWidth := Paper.Height10;
       PhysicalHeight := Paper.Width10;
@@ -167,17 +217,10 @@ begin
     else Mode^.dmColor := Color;
   end;
   Media := 0;
-  HasMedia := False;
   if Options.Media <> '' then
   begin
-    for Choice in ReadPrinterMedia do
-      if Choice.Key = Options.Media then
-      begin
-        Media := StrToDWord(Choice.Key);
-        HasMedia := True;
-        Break;
-      end;
-    if not HasMedia then raise Exception.Create('這台印表機未提供所選紙張類型。');
+    RequireChoice(ReadPrinterMedia,Options.Media,'這台印表機未提供所選紙張類型。');
+    Media := StrToDWord(Options.Media);
     Mode^.dmFields := Mode^.dmFields or DM_MEDIATYPE;
     Mode^.dmMediaType := Media;
   end;
@@ -190,11 +233,17 @@ begin
         raise Exception.Create('印表機拒絕所選的紙張或列印設定。');
       if Accepted^.dmSize+Accepted^.dmDriverExtra <> Device.DevModeSize then
         raise Exception.Create('無法確認印表機套用的列印設定。');
+      if ((Accepted^.dmFields and DM_ORIENTATION) <> 0) and (Accepted^.dmOrientation <> Orientation) then
+        raise Exception.Create('印表機未接受報表的紙張方向。');
       if Custom and ((Accepted^.dmPaperWidth <> PhysicalWidth) or (Accepted^.dmPaperLength <> PhysicalHeight)
         or (Accepted^.dmFields and (DM_PAPERWIDTH or DM_PAPERLENGTH) <> (DM_PAPERWIDTH or DM_PAPERLENGTH))) then
         raise Exception.Create('印表機未接受報表的自訂紙張尺寸。');
       if (Color <> 0) and (Accepted^.dmColor <> Color) then raise Exception.Create('印表機拒絕所選的色彩模式。');
-      if HasMedia and (Accepted^.dmMediaType <> Media) then raise Exception.Create('印表機拒絕所選的紙張類型。');
+      if (Options.Media <> '') and (Accepted^.dmMediaType <> Media) then
+        raise Exception.Create('印表機拒絕所選的紙張類型。');
+      if (Options.Tray <> '') and (((Accepted^.dmFields and DM_DEFAULTSOURCE) = 0)
+        or (Word(Accepted^.dmDefaultSource) <> Tray)) then
+        raise Exception.Create('印表機拒絕所選的紙匣。請確認這個紙匣支援目前的紙張尺寸和種類。');
       Move(Accepted^,Mode^,Device.DevModeSize);
       DC := WinUtilPrn.CreateDCW(PWideChar(UnicodeString('WINSPOOL')),PWideChar(Name),nil,Mode);
       if DC=0 then RaiseLastOSError;
@@ -207,7 +256,7 @@ end;
 {$IFDEF LINUX}
 type TCupsAccess = class(TCUPSPrinter);
 
-function ReadPrinterMedia: TPrinterMedia;
+function ReadCupsChoices(const PpdOption, IppOption: string): TPrinterChoices;
 var Cups: TCupsAccess; Labels, Names: TStringList; I: Integer;
 begin
   Result := nil;
@@ -215,13 +264,13 @@ begin
   Labels := TStringList.Create;
   Names := TStringList.Create;
   try
-    Cups.EnumPPDChoice(Labels,'MediaType',Names);
-    for I := 0 to Names.Count-1 do AddMedium(Result,'MediaType:'+Names[I],Labels[I]);
+    Cups.EnumPPDChoice(Labels,PpdOption,Names);
+    for I := 0 to Names.Count-1 do AddChoice(Result,PpdOption+':'+Names[I],Labels[I]);
     if Length(Result) = 0 then
     begin
-      Cups.GetEnumAttributeString('media-type-supported',Names);
+      Cups.GetEnumAttributeString(PChar(IppOption+'-supported'),Names);
       for I := 0 to Names.Count-1 do
-        AddMedium(Result,'media-type:'+Names[I],Names[I]);
+        AddChoice(Result,IppOption+':'+Names[I],Names[I]);
     end;
   finally
     Names.Free;
@@ -229,9 +278,26 @@ begin
   end;
 end;
 
+function ReadPrinterMedia: TPrinterChoices;
+begin
+  Result := ReadCupsChoices('MediaType','media-type');
+end;
+
+function ReadPrinterTrays: TPrinterChoices;
+begin
+  Result := ReadCupsChoices('InputSlot','media-source');
+end;
+
+procedure SetCupsChoice(Cups: TCupsAccess; const Choices: TPrinterChoices; const Key, ErrorText: string);
+var Separator: Integer;
+begin
+  RequireChoice(Choices,Key,ErrorText);
+  Separator := Pos(':',Key);
+  Cups.cupsAddOption(Copy(Key,1,Separator-1),Copy(Key,Separator+1,MaxInt));
+end;
+
 procedure ConfigureCups(const Paper: TChequePaper; const Options: TChequePrintOptions; Custom: Boolean);
-var Cups: TCupsAccess; Rects: TPaperRect; OptionsList: TStringList; Separator: Integer;
-    Choice: TPrinterMedium;
+var Cups: TCupsAccess; Rects: TPaperRect; OptionsList: TStringList;
     Width10, Height10: Integer;
     WidthPt, HeightPt: Double;
 begin
@@ -240,7 +306,7 @@ begin
   begin
     Width10 := Paper.Width10;
     Height10 := Paper.Height10;
-    if Paper.Orientation = poLandscape then
+    if Paper.Orientation in [poLandscape,poReverseLandscape] then
     begin
       Width10 := Paper.Height10;
       Height10 := Paper.Width10;
@@ -276,16 +342,9 @@ begin
     if Custom then Cups.cupsAddOption('PageSize',Format('Custom.%d.%dx%d.%dmm',
       [Width10 div 10, Width10 mod 10, Height10 div 10, Height10 mod 10]));
     if Options.Media <> '' then
-    begin
-      for Choice in ReadPrinterMedia do
-        if Choice.Key = Options.Media then
-        begin
-          Separator := Pos(':',Choice.Key);
-          Cups.cupsAddOption(Copy(Choice.Key,1,Separator-1),Copy(Choice.Key,Separator+1,MaxInt));
-          Exit;
-        end;
-      raise Exception.Create('這台印表機未提供所選紙張類型。');
-    end;
+      SetCupsChoice(Cups,ReadPrinterMedia,Options.Media,'這台印表機未提供所選紙張類型。');
+    if Options.Tray <> '' then
+      SetCupsChoice(Cups,ReadPrinterTrays,Options.Tray,'這台印表機未提供所選紙匣。');
   finally
     OptionsList.Free;
   end;

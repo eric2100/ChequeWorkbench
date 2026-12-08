@@ -18,7 +18,7 @@ internal sealed class PrintPreviewWindow : Window
 {
     private readonly PreviewPage page;
     private readonly Func<IntPtr, string?, PrintSettings, Task<PrintResult>> printPage;
-    private readonly Func<string, Task<PrinterMedium[]>> readPrinterMedia;
+    private readonly Func<string, Task<PrinterOptions>> readPrinterOptions;
     private readonly List<string> printers;
     private readonly ComboBox printer = new() { Height = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ScrollViewer viewport = new()
@@ -34,6 +34,7 @@ internal sealed class PrintPreviewWindow : Window
     private readonly ComboBox zoom = new() { MinWidth = 118, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly ComboBox color = new() { ItemsSource = new[] { "印表機預設", "黑白", "彩色" }, SelectedIndex = 0 };
     private readonly ComboBox media = new() { MaxDropDownHeight = 360 };
+    private readonly ComboBox tray = new() { MaxDropDownHeight = 360 };
     private readonly CheckBox direct = new() { Content = "直接列印", MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBlock feedback = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock scale = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
@@ -45,13 +46,14 @@ internal sealed class PrintPreviewWindow : Window
         IsChecked = true, VerticalContentAlignment = VerticalAlignment.Center
     };
     private readonly Grid toolbar = new() { ColumnSpacing = 8, RowSpacing = 8 };
-    private readonly Grid settingsGrid = new() { ColumnSpacing = 12, RowSpacing = 4 };
+    private readonly Grid settingsGrid = new() { ColumnSpacing = 12, RowSpacing = 8 };
     private readonly Grid body = new() { ColumnDefinitions = new ColumnDefinitions("*,280") };
     private bool printing;
     private bool compact;
     private bool twoToolbarRows;
-    private int mediaRequest;
-    private PrinterMedium[] paperTypes = [new("", "印表機預設")];
+    private bool twoSettingsRows;
+    private int optionsRequest;
+    private static readonly PrinterChoice DefaultChoice = new("", "印表機預設");
     private double zoomFactor;
     private IPointer? dragPointer;
     private Point dragStart;
@@ -63,11 +65,11 @@ internal sealed class PrintPreviewWindow : Window
 
     public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, PrinterCatalog? catalog,
         string? selectedPrinter, Func<IntPtr, string?, PrintSettings, Task<PrintResult>> printPage,
-        Func<string, Task<PrinterMedium[]>>? readPrinterMedia = null)
+        Func<string, Task<PrinterOptions>>? readPrinterOptions = null)
     {
         this.page = page;
         this.printPage = printPage;
-        this.readPrinterMedia = readPrinterMedia ?? ReportClient.GetPrinterMedia;
+        this.readPrinterOptions = readPrinterOptions ?? ReportClient.GetPrinterOptions;
         printers = catalog is null ? [] : new List<string>(catalog.Printers);
         print.IsEnabled = catalog is null || printers.Count != 0;
         Title = "列印預覽";
@@ -160,6 +162,11 @@ internal sealed class PrintPreviewWindow : Window
             {
                 twoToolbarRows = twoRows;
                 ArrangeToolbar();
+            }
+            var wrapSettings = change.NewSize.Width < 800;
+            if (twoSettingsRows != wrapSettings)
+            {
+                twoSettingsRows = wrapSettings;
                 ArrangePrintSettings();
             }
             var narrow = change.NewSize.Width < 780;
@@ -177,18 +184,19 @@ internal sealed class PrintPreviewWindow : Window
             }
             zoom.Focus();
             ResizePage();
-            await ReadPaperTypes();
+            await ReadPrinterOptions();
         };
         Closing += (_, args) => args.Cancel = printing;
         Deactivated += (_, _) => EndPan();
         Closed += (_, _) =>
         {
-            mediaRequest++;
+            optionsRequest++;
             handCursor.Dispose();
         };
         shortcuts.Add("Ctrl+P", "列印", () => _ = Print(), print, () => print.IsEnabled, letter: 'P');
         shortcuts.Add("Escape", "關閉預覽", Close, close,
-            () => !zoom.IsDropDownOpen && !printer.IsDropDownOpen && !color.IsDropDownOpen && !media.IsDropDownOpen,
+            () => !zoom.IsDropDownOpen && !printer.IsDropDownOpen && !color.IsDropDownOpen
+                && !media.IsDropDownOpen && !tray.IsDropDownOpen,
             display: "Esc", letter: 'C');
         shortcuts.Add("Alt+I", "切換印表機", () =>
         {
@@ -242,7 +250,7 @@ internal sealed class PrintPreviewWindow : Window
         printer.SelectionChanged += async (_, _) =>
         {
             SetPrinterTip();
-            if (IsVisible) await ReadPaperTypes();
+            if (IsVisible) await ReadPrinterOptions();
         };
         printer.SelectedItem = selectedPrinter is not null && printers.Contains(selectedPrinter)
             ? selectedPrinter : catalog?.DefaultPrinter;
@@ -283,14 +291,17 @@ internal sealed class PrintPreviewWindow : Window
 
     private Control CreatePrintSettings()
     {
-        media.ItemTemplate = new FuncDataTemplate<PrinterMedium>((medium, _) =>
+        foreach (var control in new[] { media, tray })
         {
-            var name = new TextBlock { Text = medium?.Label, TextTrimming = TextTrimming.CharacterEllipsis };
-            ToolTip.SetTip(name, medium?.Label);
-            return name;
-        });
-        ApplyPaperTypes(paperTypes, "請先選擇印表機。");
-        foreach (var (control, name) in new[] { (color, "色彩"), (media, "紙張種類") })
+            control.ItemTemplate = new FuncDataTemplate<PrinterChoice>((choice, _) =>
+            {
+                var name = new TextBlock { Text = choice?.Label, TextTrimming = TextTrimming.CharacterEllipsis };
+                ToolTip.SetTip(name, choice?.Label);
+                return name;
+            });
+            SetChoices(control, [], "請先選擇印表機。");
+        }
+        foreach (var (control, name) in new[] { (color, "色彩"), (media, "紙張種類"), (tray, "紙匣") })
         {
             var label = new TextBlock { Text = name };
             control.Height = 44;
@@ -310,40 +321,48 @@ internal sealed class PrintPreviewWindow : Window
 
     private void ArrangePrintSettings()
     {
-        settingsGrid.ColumnDefinitions = new ColumnDefinitions(twoToolbarRows ? "2*,3*" : "152,260,Auto,*");
-        settingsGrid.RowDefinitions = new RowDefinitions(twoToolbarRows ? "Auto,Auto" : "Auto");
+        settingsGrid.ColumnDefinitions = new ColumnDefinitions(twoSettingsRows ? "2*,3*" : "144,216,218,Auto,*");
+        settingsGrid.RowDefinitions = new RowDefinitions(twoSettingsRows ? "Auto,Auto" : "Auto");
         Grid.SetColumn(settingsGrid.Children[1], 1);
-        Grid.SetColumn(direct, twoToolbarRows ? 0 : 2);
-        Grid.SetRow(direct, twoToolbarRows ? 1 : 0);
-        Grid.SetColumnSpan(direct, twoToolbarRows ? 2 : 1);
+        Grid.SetColumn(settingsGrid.Children[2], twoSettingsRows ? 0 : 2);
+        Grid.SetRow(settingsGrid.Children[2], twoSettingsRows ? 1 : 0);
+        Grid.SetColumn(direct, twoSettingsRows ? 1 : 3);
+        Grid.SetRow(direct, twoSettingsRows ? 1 : 0);
     }
 
-    private async Task ReadPaperTypes()
+    private async Task ReadPrinterOptions()
     {
-        var request = ++mediaRequest;
-        var defaults = new PrinterMedium("", "印表機預設");
-        ApplyPaperTypes([defaults], SelectedPrinter is null ? "請先選擇印表機。" : "正在讀取紙張種類…");
+        var request = ++optionsRequest;
+        var status = SelectedPrinter is null ? "請先選擇印表機。" : "正在讀取印表機的紙張設定…";
+        SetChoices(media, [], status);
+        SetChoices(tray, [], status);
         if (SelectedPrinter is not { } name) return;
         try
         {
-            var choices = await readPrinterMedia(name);
-            if (request == mediaRequest) ApplyPaperTypes([defaults, .. choices],
-                choices.Length == 0 ? "這台印表機未提供可切換的紙張種類。" : "選項由目前的印表機提供。");
+            var options = await readPrinterOptions(name);
+            if (request != optionsRequest) return;
+            SetChoices(media, options.Media,
+                options.Media.Length == 0 ? "這台印表機未提供可切換的紙張種類。" : "選項由目前的印表機提供。");
+            SetChoices(tray, options.Trays,
+                options.Trays.Length == 0 ? "這台印表機未提供可切換的紙匣。" : "選擇要從哪個紙匣進紙。");
         }
         catch (Exception error)
         {
-            if (request == mediaRequest) ApplyPaperTypes([defaults], $"無法讀取紙張種類。{error.Message}");
+            if (request != optionsRequest) return;
+            var failure = $"無法讀取印表機的紙張設定。{error.Message}";
+            SetChoices(media, [], failure);
+            SetChoices(tray, [], failure);
         }
     }
 
-    private void ApplyPaperTypes(PrinterMedium[] choices, string help)
+    private void SetChoices(ComboBox control, PrinterChoice[] choices, string help)
     {
-        paperTypes = choices;
-        media.ItemsSource = choices;
-        media.SelectedIndex = 0;
-        media.IsEnabled = !printing && choices.Length > 1;
-        AutomationProperties.SetHelpText(media, help);
-        ToolTip.SetTip(media, help);
+        PrinterChoice[] items = [DefaultChoice, .. choices];
+        control.ItemsSource = items;
+        control.SelectedIndex = 0;
+        control.IsEnabled = !printing && choices.Length > 0;
+        AutomationProperties.SetHelpText(control, help);
+        ToolTip.SetTip(control, help);
     }
 
     private Control CreateToolbar()
@@ -489,9 +508,9 @@ internal sealed class PrintPreviewWindow : Window
         if (printing || !print.IsEnabled) return;
         var settings = new PrintSettings(direct.IsChecked == true,
             color.SelectedIndex switch { 1 => "mono", 2 => "color", _ => "" },
-            (media.SelectedItem as PrinterMedium)?.Key ?? "");
+            (media.SelectedItem as PrinterChoice)?.Key ?? "", (tray.SelectedItem as PrinterChoice)?.Key ?? "");
         printing = true;
-        print.IsEnabled = close.IsEnabled = printer.IsEnabled = direct.IsEnabled = color.IsEnabled = media.IsEnabled = false;
+        print.IsEnabled = close.IsEnabled = printer.IsEnabled = direct.IsEnabled = color.IsEnabled = media.IsEnabled = tray.IsEnabled = false;
         feedback.Text = settings.Direct ? "正在送出列印…" : "正在開啟列印設定…";
         feedback.Classes.Set("error", false);
         try
@@ -517,7 +536,8 @@ internal sealed class PrintPreviewWindow : Window
         {
             printing = false;
             print.IsEnabled = close.IsEnabled = color.IsEnabled = true;
-            media.IsEnabled = paperTypes.Length > 1;
+            media.IsEnabled = media.ItemCount > 1;
+            tray.IsEnabled = tray.ItemCount > 1;
             printer.IsEnabled = printers.Count != 0;
             SetPrinterTip();
             print.Focus();

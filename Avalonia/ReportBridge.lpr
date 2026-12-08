@@ -24,6 +24,14 @@ begin
 end;
 {$ENDIF}
 
+function ChoiceList(const Choices: TPrinterChoices): TJSONArray;
+var Choice: TPrinterChoice;
+begin
+  Result := TJSONArray.Create;
+  for Choice in Choices do
+    Result.Add(TJSONObject.Create(['key',Choice.Key,'label',Choice.LabelText]));
+end;
+
 var
   Request, Reply, Extra: TJSONObject;
   PlacementInput: TJSONData;
@@ -32,7 +40,6 @@ var
   Settings: TChequePrintOptions;
   PrintOptions: PChequePrintOptions;
   Paper: TChequePaper;
-  Medium: TPrinterMedium;
   Fields: TJSONArray;
   Field: TReportInput;
   PreviewFields: TPreviewFields;
@@ -64,15 +71,14 @@ begin
             for I := 0 to Printer.Printers.Count-1 do Fields.Add(Printer.Printers[I]);
             Reply.Add('defaultPrinter',DefaultPrinterName);
           end;
-        'printer-media':
+        'printer-media', 'printer-options':
           begin
             I := Printer.Printers.IndexOf(Request.Get('preferredPrinter',''));
             if I < 0 then raise Exception.Create('目前選用的印表機已不在清單中。請重新選擇。');
             Printer.PrinterIndex := I;
-            Fields := TJSONArray.Create;
-            Reply.Add('media',Fields);
-            for Medium in ReadPrinterMedia do
-              Fields.Add(TJSONObject.Create(['key',Medium.Key,'label',Medium.LabelText]));
+            Reply.Add('media',ChoiceList(ReadPrinterMedia));
+            if Request.Get('operation','') = 'printer-options' then
+              Reply.Add('trays',ChoiceList(ReadPrinterTrays));
           end;
         'inputs':
           begin
@@ -121,6 +127,7 @@ begin
                       Settings.Direct := Get('direct',False);
                       Settings.Color := Get('color','');
                       Settings.Media := Get('media','');
+                      Settings.Tray := Get('tray','');
                       PrintOptions := @Settings;
                     end;
                   Printed := PrintCheque(Layout,Entry,Request.Get('ownerWindow',Int64(0)),Destination,

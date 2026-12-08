@@ -6,7 +6,7 @@
 
 ## 使用
 
-1. Windows 開啟 `ChequeWorkbench-Avalonia-win-x64.exe`。Ubuntu 版請依下方步驟安裝或解壓縮。
+1. Windows 開啟 `Checkbook-Avalonia-win-x64.exe`。Ubuntu 版請依下方步驟安裝或解壓縮。
 2. 選擇銀行版型，填好支票和存根，再按「儲存紀錄」。新增支票時會自動帶入存根抬頭，可另外修改。中文金額可以直接改，也可以按「重算中文金額」，依目前的數字金額重新轉換。
 3. 可用抬頭、日期、備註、銀行版型或自訂欄位搜尋。雙擊紀錄或按「開啟這筆紀錄」，就能用原本的版型繼續編輯。
 4. 按「預覽與列印」核對紙張和套印內容。上方會顯示目前選用的印表機，程式啟動時會先帶入系統預設印表機。可用下拉選單切換，再按「列印」開啟系統列印視窗。也可從主畫面按「直接列印」。用 A4 白紙、直向和原尺寸試印，再疊到票紙上核對位置。
@@ -75,8 +75,9 @@ Windows 和 Ubuntu 免安裝版把 `cheques.sqlite3`、`cheque.lrf` 和 `templat
 列印按鈕上的 `(&P)` 表示也可按 Alt+P。遠端操作時若組合鍵沒有傳到程式，可在「鍵盤操作」直接輸入代號。例如輸入 P，在主畫面會開啟預覽，在預覽內會開啟印表機選擇。
 
 - 主畫面可按 Ctrl+P 開啟預覽，Ctrl+Shift+P 直接列印，Ctrl+N 新增支票，Ctrl+S 儲存，Ctrl+F 跳到搜尋欄，F6 在填寫和紀錄之間切換。焦點在日期欄位時，Ctrl+↓ 可開啟月曆。
-- 列印預覽顯示報表的寬度與長度。切換印表機時，「紙張種類」會載入該印表機提供的選項，例如普通紙、厚紙級別或反面。色彩可選黑白、彩色或印表機預設。報表的自訂紙張尺寸會隨列印送出。若印表機拒絕該尺寸，程式會顯示原因並取消列印。
+- 列印預覽顯示報表的寬度與長度。切換印表機時，「紙張種類」和「紙匣」會載入驅動提供的選項，例如厚紙或外送紙匣。從外送紙匣進紙時，在「紙匣」選擇對應項目，再按「列印」。色彩可選黑白、彩色或印表機預設。報表的自訂紙張尺寸會隨列印送出。若印表機拒絕該尺寸，程式會顯示原因並取消列印。
 - 列印預覽可按 Alt+I 開啟印表機選單，Alt+D 切換「直接列印」。Ctrl+P 預設開啟系統列印設定，勾選「直接列印」後會送到目前選擇的印表機。若選擇 PDF 印表機，其驅動程式仍可能要求輸入檔名。
+- 預覽與主畫面都依銀行版型的紙張尺寸和方向列印。要更改尺寸或直橫向，請先在版型設計器儲存設定，再回到預覽核對。
 - Ctrl+= 放大、Ctrl+- 縮小、Ctrl+0 符合視窗、Ctrl+1 回到 100%，也可按住 Ctrl 滾動滑鼠滾輪。放大後直接按住滑鼠左鍵拖曳紙張。焦點在紙張預覽時，可用方向鍵捲動。Alt+T 切換可選取的套印內容，Esc 關閉預覽。
 - 確認視窗可按 Alt+Y 確認或按 Esc 返回。有預設按鈕時，也可按 Enter。
 
@@ -90,7 +91,9 @@ Windows 和 Ubuntu 免安裝版把 `cheques.sqlite3`、`cheque.lrf` 和 `templat
 powershell -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
-以 `-LazarusDir` 指定自訂 Lazarus 安裝目錄。發布檔與授權檔預設輸出到 `bin\publish`，也可用 `-OutputDirectory` 指定新版的獨立目錄。
+以 `-LazarusDir` 指定自訂 Lazarus 安裝目錄。Windows 執行檔 `Checkbook-Avalonia-win-x64.exe` 與授權檔預設輸出到 `bin\publish`，也可用 `-OutputDirectory` 指定新版的獨立目錄。
+
+發布 Windows 版到 GitHub 時，請同時上傳 `Checkbook-Avalonia-win-x64.exe` 和同一個執行檔複製出的 `ChequeWorkbench-Avalonia-win-x64.exe`。v1.3.14 及更早版本會用舊檔名下載更新，更新後會沿用原本的執行檔路徑。
 
 在 Ubuntu 24.04 上使用 .NET 11 SDK、Free Pascal 3.2.2、GTK 2 和已建置 `lazbuild` 的 Lazarus 4.8 原始碼。需安裝 `libgtk2.0-dev`、`libcups2-dev` 及 `libsqlite3-dev`。從專案根目錄執行：
 

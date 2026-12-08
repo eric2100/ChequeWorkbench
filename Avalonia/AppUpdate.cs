@@ -13,8 +13,8 @@ namespace ChequeWorkbench.Avalonia;
 
 internal static class AppUpdate
 {
-    // Installed versions look for these asset names when updating.
-    private const string WindowsAsset = "ChequeWorkbench-Avalonia-win-x64.exe";
+    private const string WindowsAsset = "Checkbook-Avalonia-win-x64.exe";
+    private static readonly string[] WindowsFileNames = [WindowsAsset, "ChequeWorkbench-Avalonia-win-x64.exe"];
     private const string LinuxExecutable = "/usr/lib/chequeworkbench/ChequeWorkbench-Avalonia-ubuntu-x64";
     private const string LinuxInstaller = "/usr/lib/chequeworkbench/install-update";
     private const string LinuxLauncher = "/usr/bin/chequeworkbench";
@@ -33,6 +33,9 @@ internal static class AppUpdate
         Distribution.UbuntuPortable => "ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz",
         _ => WindowsAsset
     };
+
+    internal static bool IsWindowsUpdateTarget(string path) =>
+        WindowsFileNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
 
     internal sealed record Release(string Tag, string PackageVersion, string Asset, string Digest, long Size,
         string Notes, Distribution Distribution)
@@ -67,15 +70,17 @@ internal static class AppUpdate
             return null;
         var platform = distribution ?? Platform;
         var packageVersion = version.ToString(3);
-        var expectedAsset = AssetFor(platform, packageVersion);
-        foreach (var asset in root.GetProperty("assets").EnumerateArray())
+        var expectedAssets = platform == Distribution.Windows ? WindowsFileNames : [AssetFor(platform, packageVersion)];
+        foreach (var expectedAsset in expectedAssets)
         {
-            if (asset.GetProperty("name").GetString() != expectedAsset) continue;
-            var digest = asset.TryGetProperty("digest", out var value) ? value.GetString() : null;
-            var size = asset.GetProperty("size").GetInt64();
-            if (digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal)
-                && digest[7..].All(Uri.IsHexDigit) && size > 0)
+            foreach (var asset in root.GetProperty("assets").EnumerateArray())
             {
+                if (asset.GetProperty("name").GetString() != expectedAsset) continue;
+                var digest = asset.TryGetProperty("digest", out var value) ? value.GetString() : null;
+                var size = asset.GetProperty("size").GetInt64();
+                if (digest is not { Length: 71 } || !digest.StartsWith("sha256:", StringComparison.Ordinal)
+                    || !digest[7..].All(Uri.IsHexDigit) || size <= 0)
+                    continue;
                 var notes = root.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String
                     ? body.GetString()!.Trim() : "";
                 return new Release(tag, packageVersion, expectedAsset, digest[7..], size, notes, platform);
@@ -117,7 +122,7 @@ internal static class AppUpdate
             return await InstallDebian(release, progress, status);
 
         var target = Environment.ProcessPath ?? throw new InvalidOperationException("找不到目前的執行檔。");
-        if (!Path.GetFileName(target).Equals(WindowsAsset, StringComparison.OrdinalIgnoreCase))
+        if (!IsWindowsUpdateTarget(target))
             throw new InvalidOperationException("請使用正式發布的 Avalonia 執行檔進行自動更新。");
 
         var stage = target + "." + Guid.NewGuid().ToString("N") + ".update";

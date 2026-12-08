@@ -13,8 +13,9 @@ internal sealed record ReportField(string Key, string Label, FieldKind Kind);
 internal sealed record PreviewField(string Label, string Value);
 internal sealed record PreviewPage(int Width, int Height, int PaperCode, int Width10, int Height10, PreviewField[] Fields);
 internal sealed record PrinterCatalog(string[] Printers, string DefaultPrinter);
-internal sealed record PrinterMedium(string Key, string Label);
-internal sealed record PrintSettings(bool Direct, string Color, string Media);
+internal sealed record PrinterChoice(string Key, string Label);
+internal sealed record PrinterOptions(PrinterChoice[] Media, PrinterChoice[] Trays);
+internal sealed record PrintSettings(bool Direct, string Color, string Media, string Tray);
 internal sealed record PrintResult(bool Printed, string? Printer);
 
 internal static class ReportClient
@@ -96,10 +97,10 @@ internal static class ReportClient
         return reply.Deserialize<PrinterCatalog>(Json) ?? throw new InvalidOperationException("無法讀取印表機清單。");
     }
 
-    public static async Task<PrinterMedium[]> GetPrinterMedia(string printer)
+    public static async Task<PrinterOptions> GetPrinterOptions(string printer)
     {
-        var reply = await Run("printer-media", "", preferredPrinter: printer, timeout: TimeSpan.FromSeconds(8));
-        return reply.GetProperty("media").Deserialize<PrinterMedium[]>(Json)!;
+        var reply = await Run("printer-options", "", preferredPrinter: printer, timeout: TimeSpan.FromSeconds(8));
+        return reply.Deserialize<PrinterOptions>(Json) ?? throw new InvalidOperationException("無法讀取印表機的紙張設定。");
     }
 
     public static async Task<PrintResult> Print(string layout, Cheque entry, IntPtr ownerWindow, string? preferredPrinter,
