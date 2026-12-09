@@ -32,6 +32,7 @@ internal sealed class PrintPreviewWindow : Window
         Focusable = true
     };
     private readonly Image sheet = new() { Stretch = Stretch.Fill };
+    private readonly Canvas outputCanvas = new();
     private readonly Border outputSheet = new() { Background = Brushes.White, ClipToBounds = true,
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border paperSurface = new() { Background = Brushes.Transparent, Padding = new Thickness(24) };
@@ -97,7 +98,8 @@ internal sealed class PrintPreviewWindow : Window
         sheet.Source = bitmap;
         AutomationProperties.SetName(sheet, "套印紙張預覽");
         AutomationProperties.SetHelpText(sheet, "可開啟套印內容，用文字核對欄位。");
-        outputSheet.Child = sheet;
+        outputCanvas.Children.Add(sheet);
+        outputSheet.Child = outputCanvas;
         paperSurface.Child = outputSheet;
         viewport.Content = paperSurface;
         AutomationProperties.SetName(viewport, "紙張預覽");
@@ -640,6 +642,8 @@ internal sealed class PrintPreviewWindow : Window
         outputSheet.Height = height * zoomFactor;
         sheet.Width = reportWidth * zoomFactor;
         sheet.Height = reportHeight * zoomFactor;
+        var centreA4 = page.PaperCode is 9 or 10 && width < reportWidth;
+        Canvas.SetLeft(sheet, centreA4 ? (outputSheet.Width - sheet.Width) / 2 : 0);
         scale.Text = $"縮放 {zoomFactor:P0}";
     }
 

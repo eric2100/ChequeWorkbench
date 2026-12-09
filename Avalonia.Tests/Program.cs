@@ -199,8 +199,13 @@ static async Task VerifyPreview(string folder)
     tray.SelectedIndex = 1;
     var sheet = Named<Image>(window, "套印紙張預覽");
     var originalWidth = sheet.Width;
+    paperSize.SelectedItem = paperSize.Items.OfType<PrinterPaper>().Single(option => option.Key == "197");
+    if (sheet.Parent is not Canvas { Parent: Border stock })
+        throw new InvalidOperationException("找不到套印紙張的裁切範圍。");
+    Require(window, sheet.Width == originalWidth && stock.Width < sheet.Width
+        && Math.Abs(Canvas.GetLeft(sheet) - (stock.Width - sheet.Width) / 2) < .001);
     paperSize.SelectedItem = paperSize.Items.OfType<PrinterPaper>().Single(option => option.Key == "8");
-    Require(window, sheet.Width == originalWidth && sheet.Parent is Border stock && stock.Width > sheet.Width);
+    Require(window, sheet.Width == originalWidth && stock.Width > sheet.Width && Canvas.GetLeft(sheet) == 0);
     window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Alt);
     Require(window, calls == 2 && printedTo is otherPrinter && window.SelectedPrinter is defaultPrinter
         && submittedSettings == new PrintSettings(true, "mono", "280", "257", "8"));

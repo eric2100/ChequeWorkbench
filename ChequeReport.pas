@@ -612,8 +612,62 @@ begin
 end;
 {$ENDIF}
 
-procedure PrintConfiguredReport(Report: TfrReport; Copies: Integer;
-  const Paper: TChequePaper; const Options: TChequePrintOptions);
+procedure FitReportOnOutputPaper(Report: TfrReport; const Entry: TCheque;
+  const LayoutPaper, Paper: TChequePaper; const Info: TfrPrnInfo; const Area: TRect);
+var
+  Page: PfrPageInfo;
+  View: TfrView;
+  Field: TReportInput;
+  Index, OffsetX: Integer;
+  ScaleX, ScaleY: Double;
+  Printable, FieldRect: TRect;
+  OutsideField: string;
+  HasPrintableField, PaperChanged: Boolean;
+begin
+  PaperChanged := (LayoutPaper.Width10 <> Paper.Width10) or (LayoutPaper.Height10 <> Paper.Height10);
+  HasPrintableField := False;
+  OutsideField := '';
+
+  // A narrow sheet fed at the centre uses the middle strip of the A4 layout.
+  OffsetX := 0;
+  if (LayoutPaper.Code in [9,10]) and (Paper.Width10 < LayoutPaper.Width10) then
+    OffsetX := Round((LayoutPaper.Width10 - Paper.Width10) * Info.PgW / (2.0 * Paper.Width10));
+
+  Page := Report.EMFPages[0];
+  if Page^.Page = nil then Report.EMFPages.ObjectsToPage(0);
+  ScaleX := (Area.Right - Area.Left) / Info.PgW;
+  ScaleY := (Area.Bottom - Area.Top) / Info.PgH;
+  Printable := Rect(0,0,Info.PPw,Info.PPh);
+  for Index := 0 to Page^.Page.Objects.Count-1 do
+  begin
+    View := TfrView(Page^.Page.Objects[Index]);
+    if not View.Visible or not ReadInput(View,Field) or
+      (Trim(InputText(Field,Entry,not SameText(Copy(View.Name,1,6),'INPUT_'),Field.OriginalFormat)) = '') then
+        Continue;
+    FieldRect := Rect(Area.Left + Round((View.x - OffsetX) * ScaleX),
+      Area.Top + Round(View.y * ScaleY),
+      Area.Left + Round((View.x + View.dx - OffsetX) * ScaleX),
+      Area.Top + Round((View.y + View.dy) * ScaleY));
+    if (FieldRect.Right > Printable.Left) and (FieldRect.Left < Printable.Right) and
+      (FieldRect.Bottom > Printable.Top) and (FieldRect.Top < Printable.Bottom) then
+      HasPrintableField := True
+    else if OutsideField = '' then OutsideField := Field.LabelText;
+  end;
+  if OutsideField <> '' then
+  begin
+    if not HasPrintableField then
+      raise Exception.Create('已填的支票欄位都在紙張可印的範圍外。請檢查紙張尺寸或調整版型。');
+    if PaperChanged then
+      raise Exception.CreateFmt('「%s」超出這張紙可印的範圍。請改選合適的紙張，或調整版型位置。',[OutsideField]);
+  end;
+
+  if OffsetX <> 0 then
+    for Index := 0 to Page^.Page.Objects.Count-1 do
+      Dec(TfrView(Page^.Page.Objects[Index]).x,OffsetX);
+end;
+
+procedure PrintConfiguredReport(Report: TfrReport; Copies: Integer; const Entry: TCheque;
+  const LayoutPaper, Paper: TChequePaper; const Options: TChequePrintOptions);
 var Info: TfrPrnInfo; Page: PfrPageInfo; Area: TRect; CopyIndex: Integer;
 begin
   ConfigureChequePrinter(Paper,Options);
@@ -627,6 +681,7 @@ begin
     Area := Rect(-Info.POfx,-Info.POfy,Info.PPgw-Info.POfx,Info.PPgh-Info.POfy)
   else
     Area := Rect(0,0,Info.PPw,Info.PPh);
+  FitReportOnOutputPaper(Report,Entry,LayoutPaper,Paper,Info,Area);
   // LazReport's PrintPreparedReport reapplies its saved printer settings before drawing.
   Printer.Title := '印支票';
   try
@@ -724,7 +779,7 @@ begin
     if PdfFile <> '' then Printer.FileName := PdfFile;
     try
       if Template = '' then Paper := ReportPaper(Report.Pages[0],Template);
-      PrintConfiguredReport(Report,Copies,OutputPaper(Paper,Options^.Paper),Options^);
+      PrintConfiguredReport(Report,Copies,Entry,Paper,OutputPaper(Paper,Options^.Paper),Options^);
       Result := True;
     finally
       if PdfFile <> '' then Printer.FileName := '';
