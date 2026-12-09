@@ -54,6 +54,7 @@ internal static class PortableData
             foreach (var source in Directory.EnumerateFiles(previous, "cheque*.lrf*")
                 .Where(path => path.EndsWith(".lrf", StringComparison.OrdinalIgnoreCase)
                     || path.EndsWith(".lrf.bak", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".lrf" + ChequeScan.PlacementSuffix, StringComparison.OrdinalIgnoreCase)
                     || path.EndsWith(".lrf" + PrintPreferences.LayoutSuffix, StringComparison.OrdinalIgnoreCase)))
                 File.Copy(source, Path.Combine(stage, Path.GetFileName(source)));
 
@@ -75,6 +76,7 @@ internal static class PortableData
                 foreach (var source in Directory.EnumerateFiles(previousTemplates).Where(path =>
                     path.EndsWith(".lrf", StringComparison.OrdinalIgnoreCase)
                     || path.EndsWith(".lrf" + ChequeScan.Suffix, StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".lrf" + ChequeScan.PlacementSuffix, StringComparison.OrdinalIgnoreCase)
                     || path.EndsWith(".lrf" + PrintPreferences.LayoutSuffix, StringComparison.OrdinalIgnoreCase)))
                     File.Copy(source, Path.Combine(templates.FullName, Path.GetFileName(source)));
             }

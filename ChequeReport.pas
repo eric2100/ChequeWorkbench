@@ -63,8 +63,11 @@ type
     procedure ShowText(Sender: TObject);
   end;
   TScanGuide = class(TfrPictureView)
+  private
+    FPaperWidth, FPaperHeight: Integer;
+    FPaperLabel: string;
   public
-    constructor Create(Page: TfrPage; Scan: TGraphic; Placement: PScanPlacement); reintroduce;
+    constructor Create(Page: TfrPage; Scan: TGraphic; const Paper: TChequePaper; Placement: PScanPlacement); reintroduce;
     procedure Draw(ACanvas: TCanvas); override;
     function PointInView(AX, AY: Integer): Boolean; override;
     function FindAlignSide(const Vert: Boolean; const Value: Integer; out Found: Integer): Boolean; override;
@@ -73,6 +76,7 @@ type
 const
   // The current gmoney.fr3 uses A4 and stores the field bounds at 96 DPI.
   OriginalFormatTag = 'Checkbook.TCB.FastReportLayout';
+  FixedFormatTag = 'Checkbook.TCB.FixedFastReportLayout';
   OldFormatTag = 'ChequeWorkbench.TCB.DebugLayout';
   Fields: array[TChequeField] of TFieldPosition = (
     (Name:'C_DATE1'; LabelText:'存根日期'; X:462.32313; Y:62.14966; W:22.67718; H:105.82684; LegacyFontHeight:13),
@@ -87,6 +91,10 @@ const
   RasterScale = 4;
   FastReportA4Width = 210 / 25.4 * 96;
   FastReportA4Height = 297 / 25.4 * 96;
+  FastReportPageWidth = Round(2100 * 93 / (1.022 * 254));
+  FastReportPageHeight = Round(2970 * 93 / (1.015 * 254));
+  CoopPaperWidth10 = 890;
+  CoopPaperHeight10 = 2300;
   CoopOffsetMM = 8;
   InputKinds: array[TChequeField] of TInputKind =
     (ikStubDate,ikStubPayee,ikAmount,ikMemo,ikChequeDate,ikPayee,ikWords,ikAmount);
@@ -94,6 +102,11 @@ const
     ('DATE','PAYEE','AMOUNT','WORDS','STUB_DATE','STUB_PAYEE','MEMO');
   CommonLabels: array[ikChequeDate..ikMemo] of string =
     ('支票日期','支票抬頭','金額（新臺幣元）','中文金額','存根日期','存根抬頭','存根備註');
+
+function UsesFastReportFormat(const Tag: string): Boolean;
+begin
+  Result := (Tag = OriginalFormatTag) or (Tag = FixedFormatTag);
+end;
 
 function ReadInput(View: TfrView; out Field: TReportInput): Boolean;
 var Legacy: TChequeField; Kind: TInputKind; Key: string; Ch: Char; Suffix: Integer;
@@ -107,7 +120,7 @@ begin
       Field.Kind := InputKinds[Legacy];
       Field.Key := CommonKeys[Field.Kind];
       Field.LabelText := CommonLabels[Field.Kind];
-      Field.OriginalFormat := (View.Tag = OriginalFormatTag) or (View.Tag = OldFormatTag);
+      Field.OriginalFormat := UsesFastReportFormat(View.Tag) or (View.Tag = OldFormatTag);
       Exit(True);
     end;
   if not SameText(Copy(View.Name,1,6),'INPUT_') then Exit(False);
@@ -178,7 +191,7 @@ var
   Bitmap: TBitmap;
   Source, Rotated: TLazIntfImage;
   PNG: TPortableNetworkGraphic;
-  X, Y, PadX, PadY, FontHeight: Integer;
+  X, Y, PadX, PadY, FontHeight, FormatWidth, FormatHeight: Integer;
   Field: TChequeField;
 begin
   if (View.Width < 1) or (View.Height < 1) or
@@ -200,16 +213,24 @@ begin
     FontHeight := 16*RasterScale;
     PadX := 2*RasterScale;
     PadY := 0;
-    if (View.Tag = OriginalFormatTag) or (View.Tag = OldFormatTag) then
+    if UsesFastReportFormat(View.Tag) or (View.Tag = OldFormatTag) then
     begin
       {$IFNDEF LINUX}
       Bitmap.Canvas.Font.Name := 'Arial';
       {$ENDIF}
-      if View.Tag = OriginalFormatTag then
+      if UsesFastReportFormat(View.Tag) then
       begin
-        FontHeight := Round(FastReportFontHeight * RasterScale * Page.PrnInfo.PgW / FastReportA4Width);
-        PadX := Round(2 * RasterScale * Page.PrnInfo.PgH / FastReportA4Height);
-        PadY := Round(RasterScale * Page.PrnInfo.PgW / FastReportA4Width);
+        FormatWidth := Page.PrnInfo.PgW;
+        FormatHeight := Page.PrnInfo.PgH;
+        if View.Tag = FixedFormatTag then
+        begin
+          // Keep the approved A4 font and padding after cropping to the real sheet.
+          FormatWidth := FastReportPageWidth;
+          FormatHeight := FastReportPageHeight;
+        end;
+        FontHeight := Round(FastReportFontHeight * RasterScale * FormatWidth / FastReportA4Width);
+        PadX := Round(2 * RasterScale * FormatHeight / FastReportA4Height);
+        PadY := Round(RasterScale * FormatWidth / FastReportA4Width);
       end
       else
       begin
@@ -250,7 +271,7 @@ var
   Page: TfrPage;
   Field: TChequeField;
   View: TfrPictureView;
-  OffsetY: Integer;
+  OffsetX, OffsetY: Integer;
   ScaleX, ScaleY: Double;
 begin
   if Template <> '' then
@@ -261,21 +282,24 @@ begin
     Exit;
   end;
   Page := Report.Pages.Add;
-  Page.ChangePaper(9,2100,2970,poPortrait);
+  Page.ChangePaper(256,Round(CoopPaperWidth10*72/254),Round(CoopPaperHeight10*72/254),poPortrait);
+  Report.KeyWords := SysUtils.Format('CheckbookPaperSize=%dx%d',[CoopPaperWidth10,CoopPaperHeight10]);
   // Draw from the physical sheet origin, including on printers with hardware margins.
   Page.UseMargins := True;
-  ScaleX := Page.PrnInfo.PgW / FastReportA4Width;
-  ScaleY := Page.PrnInfo.PgH / FastReportA4Height;
+  ScaleX := FastReportPageWidth / FastReportA4Width;
+  ScaleY := FastReportPageHeight / FastReportA4Height;
+  // The original A4 layout cropped symmetrically around the centred feed path.
+  OffsetX := Round((2100-CoopPaperWidth10) * Round(CoopPaperWidth10*93/(1.022*254)) / (2*CoopPaperWidth10));
   // The cheque is fed in portrait, so right on the readable cheque is down the page.
-  OffsetY := Round(CoopOffsetMM * Page.PrnInfo.PgH / 297);
+  OffsetY := Round(CoopOffsetMM * FastReportPageHeight / 297);
   for Field := Low(Field) to High(Field) do
   begin
     View := TfrPictureView.Create(Page);
     with Fields[Field] do
     begin
       View.Name := Name;
-      View.Tag := OriginalFormatTag;
-      View.SetBounds(Round(X*ScaleX),Round(Y*ScaleY)+OffsetY,Round((X+W)*ScaleX)-Round(X*ScaleX),
+      View.Tag := FixedFormatTag;
+      View.SetBounds(Round(X*ScaleX)-OffsetX,Round(Y*ScaleY)+OffsetY,Round((X+W)*ScaleX)-Round(X*ScaleX),
         Round((Y+H)*ScaleY)-Round(Y*ScaleY));
       if DesignMode then DrawTextField(View,Page,LabelText);
     end;
@@ -470,7 +494,7 @@ begin
   try
     LoadLayout(Report,Template,False);
     Fields := PrepareLoadedCheque(Report,Entry);
-    Paper := ReportPaper(Report.Pages[0],Template);
+    Paper := ReportPaper(Report.Pages[0],Template,Report.KeyWords);
     Page := Report.EMFPages[0];
     Info := Page^.PrnInfo;
     MatchingPaper := (Info.PPgw > 0) and (Info.PPgh > 0) and (Info.ResX > 0) and (Info.ResY > 0)
@@ -782,7 +806,7 @@ begin
     PrepareLoadedCheque(Report,Entry);
     if PdfFile <> '' then Printer.FileName := PdfFile;
     try
-      if Template = '' then Paper := ReportPaper(Report.Pages[0],Template);
+      if Template = '' then Paper := ReportPaper(Report.Pages[0],Template,Report.KeyWords);
       PrintConfiguredReport(Report,Copies,Entry,Paper,OutputPaper(Paper,Options^.Paper),Options^);
       Result := True;
     finally
@@ -791,19 +815,15 @@ begin
   finally Report.Free; end;
 end;
 
-function FitA4Scan(Page: TfrPage; ScanWidth, ScanHeight: Integer; Placement: PScanPlacement): TRect;
-var Scale, ScaleX, ScaleY: Double; PaperWidth, PaperHeight, Width, Height: Integer;
+function FitScan(Page: TfrPage; const Paper: TChequePaper; ScanWidth, ScanHeight: Integer; Placement: PScanPlacement): TRect;
+var Scale, ScaleX, ScaleY, PaperWidth, PaperHeight: Double; Width, Height: Integer;
 begin
-  if Page.pgSize <> 9 then
+  if not Assigned(Placement) and (Page.pgSize <> 9) then
     raise Exception.Create('請先在版型設計器將紙張設為 A4，再載入掃描圖。');
-  PaperWidth := 210;
-  PaperHeight := 297;
-  if Page.Orientation = poLandscape then
-  begin
-    PaperWidth := 297;
-    PaperHeight := 210;
-  end;
-
+  PaperWidth := Paper.Width10 / 10;
+  PaperHeight := Paper.Height10 / 10;
+  if (PaperWidth <= 0) or (PaperHeight <= 0) then
+    raise Exception.Create('版型紙張尺寸無效。');
   ScaleX := Page.PrnInfo.PgW / PaperWidth;
   ScaleY := Page.PrnInfo.PgH / PaperHeight;
   if Assigned(Placement) then
@@ -813,8 +833,8 @@ begin
       if (WidthMm <= 0) or (HeightMm <= 0) or (CenterMm < 0) or (CenterMm > WidthMm) or (TopMm < 0) then
         raise Exception.Create('掃描圖的定位數值無效，請重新輸入票邊或支票尺寸。');
       if (WidthMm > PaperWidth + 0.01) or (TopMm + HeightMm > PaperHeight + 0.01) then
-        raise Exception.Create('掃描圖超過這個 A4 版型。請確認掃描圖方向和支票尺寸。');
-      // Move the cheque center to the A4 center without changing the image scale or top offset.
+        raise Exception.Create('掃描圖超過版型紙張。請確認掃描圖方向和支票尺寸。');
+      // Move the cheque center to the paper center while preserving its measured size and top offset.
       Exit(Bounds(Round((PaperWidth / 2 - CenterMm) * ScaleX),Round(TopMm * ScaleY),
         Max(1,Round(WidthMm * ScaleX)),Max(1,Round(HeightMm * ScaleY))));
     end;
@@ -826,13 +846,13 @@ begin
   Result := Bounds((Page.PrnInfo.PgW - Width) div 2,(Page.PrnInfo.PgH - Height) div 2,Width,Height);
 end;
 
-constructor TScanGuide.Create(Page: TfrPage; Scan: TGraphic; Placement: PScanPlacement);
+constructor TScanGuide.Create(Page: TfrPage; Scan: TGraphic; const Paper: TChequePaper; Placement: PScanPlacement);
 var Area: TRect;
 begin
-  if Scan is TPortableNetworkGraphic then
+  if not Assigned(Scan) or ((Scan is TPortableNetworkGraphic) and not Assigned(Placement)) then
     Area := Rect(0,0,Page.PrnInfo.PgW,Page.PrnInfo.PgH)
   else
-    Area := FitA4Scan(Page,Scan.Width,Scan.Height,Placement);
+    Area := FitScan(Page,Paper,Scan.Width,Scan.Height,Placement);
   inherited Create(nil);
   // LazReport skips child objects when saving, copying, or preparing a report.
   FDesignOptions := [doChildComponent,doUndoDisable];
@@ -841,14 +861,38 @@ begin
   Visible := False;
   Stretched := True;
   KeepAspect := not (Scan is TPortableNetworkGraphic);
-  Picture.Assign(Scan);
+  if Paper.Code = 256 then
+  begin
+    FPaperWidth := Page.PrnInfo.PgW;
+    FPaperHeight := Page.PrnInfo.PgH;
+    FPaperLabel := SysUtils.Format('套印範圍 %g × %g mm',[Paper.Width10/10,Paper.Height10/10]);
+  end;
+  if Assigned(Scan) then Picture.Assign(Scan);
   SetBounds(Area.Left,Area.Top,Area.Right-Area.Left,Area.Bottom-Area.Top);
   Page.Objects.Insert(0,Self);
 end;
 
 procedure TScanGuide.Draw(ACanvas: TCanvas);
+var Border: TRect;
 begin
-  if DocMode = dmDesigning then inherited Draw(ACanvas);
+  if DocMode <> dmDesigning then Exit;
+  if Assigned(Picture.Graphic) then inherited Draw(ACanvas);
+  if FPaperLabel = '' then Exit;
+  Border := Bounds(OffsX,OffsY,Round(FPaperWidth*ScaleX),Round(FPaperHeight*ScaleY));
+  with ACanvas do
+  begin
+    Pen.Style := psDash;
+    Pen.Width := 1;
+    Pen.Color := clNavy;
+    Brush.Style := bsClear;
+    Rectangle(Border);
+    Brush.Style := bsSolid;
+    Brush.Color := clWhite;
+    Font.Color := clNavy;
+    Font.Size := 9;
+    Font.Style := [];
+    TextOut(Border.Left+4,Border.Top+4,FPaperLabel);
+  end;
 end;
 
 function TScanGuide.PointInView(AX, AY: Integer): Boolean;
@@ -867,6 +911,7 @@ var
   Report: TfrReport;
   Scan: TGraphic;
   Guide: TScanGuide;
+  Paper: TChequePaper;
   WheelZoom: TReportDesignerZoom;
   Components: TReportDesignerComponents;
   I: Integer;
@@ -896,10 +941,13 @@ begin
       Report.SaveToFile(Template);
     end;
     Report.LoadFromFile(Template);
-    if Assigned(Scan) then
+    if Assigned(Scan) and (Report.Pages.Count <> 1) then
+      raise Exception.Create('請選擇單頁版型。');
+    if Report.Pages.Count = 1 then
     begin
-      if Report.Pages.Count <> 1 then raise Exception.Create('請選擇單頁版型。');
-      Guide := TScanGuide.Create(Report.Pages[0],Scan,Placement);
+      Paper := ReportPaper(Report.Pages[0],Template,Report.KeyWords);
+      if Assigned(Scan) or (Paper.Code = 256) then
+        Guide := TScanGuide.Create(Report.Pages[0],Scan,Paper,Placement);
     end;
     if not Assigned(frDesigner) and Assigned(ProcedureInitDesigner) then ProcedureInitDesigner();
     if frDesigner is TfrDesignerForm then

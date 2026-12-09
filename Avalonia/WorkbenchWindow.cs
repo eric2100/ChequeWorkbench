@@ -595,7 +595,7 @@ internal sealed partial class WorkbenchWindow : Window
             var page = await ReportClient.PreparePreview(previewLayout, entry, image);
             var catalog = await printers;
             using var bitmap = new Bitmap(image);
-            using var guide = PreviewGuide(ChequeScan.AttachedTo(ScanLayout(entry.TemplateId)), bitmap);
+            using var guide = PreviewGuide(preferencesLayout, bitmap, page);
             var preview = new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap, catalog, selectedPrinter,
                 (owner, printer, settings) => ReportClient.Print(previewLayout, entry, owner, printer, settings),
                 defaults: PrintPreferences.LoadForLayout(preferencesLayout) ?? PrintPreferences.Load(folder),
@@ -608,13 +608,13 @@ internal sealed partial class WorkbenchWindow : Window
         finally { temporary.Delete(recursive: true); }
     }
 
-    private static Bitmap? PreviewGuide(string? path, Bitmap printing)
+    private static Bitmap? PreviewGuide(string layout, Bitmap printing, PreviewPage page)
     {
-        if (path is null) return null;
+        if (ChequeScan.AttachedTo(layout) is not { } path) return null;
         try
         {
             using var guide = new Bitmap(path);
-            return ChequeScan.Overlay(printing, guide);
+            return ChequeScan.Overlay(printing, guide, page, ChequeScan.ReadPlacement(layout));
         }
         catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException
             or UnauthorizedAccessException) { return null; }
@@ -719,7 +719,11 @@ internal sealed partial class WorkbenchWindow : Window
     private string ScanLayout(string templateId) => templateId.Length == 0
         ? Coop : Path.Combine(Library, templateId + ".lrf");
 
-    private Task Design() => OpenDesigner(ChequeScan.AttachedTo(ScanLayout(current.TemplateId)));
+    private Task Design()
+    {
+        var scanLayout = ScanLayout(current.TemplateId);
+        return OpenDesigner(ChequeScan.AttachedTo(scanLayout), ChequeScan.ReadPlacement(scanLayout));
+    }
 
     private async Task SetChequeScan()
     {
@@ -735,7 +739,9 @@ internal sealed partial class WorkbenchWindow : Window
         using var scan = new Bitmap(image);
         var crop = await new ChequeScanWindow(scan).ShowDialog<Rect?>(this);
         if (crop is not { } area) return;
-        ChequeScan.Save(scan, area, ScanLayout(current.TemplateId) + ChequeScan.Suffix);
+        var scanLayout = ScanLayout(current.TemplateId);
+        ChequeScan.Save(scan, area, scanLayout + ChequeScan.Suffix);
+        File.Delete(scanLayout + ChequeScan.PlacementSuffix);
         Status("已設定支票底圖。可在版型設計和列印預覽核對位置。");
     }
 

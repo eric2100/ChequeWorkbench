@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -14,11 +15,26 @@ namespace ChequeWorkbench.Avalonia;
 internal static class ChequeScan
 {
     public const string Suffix = ".scan.png";
+    public const string PlacementSuffix = ".scan-placement.json";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static string? AttachedTo(string layout)
     {
         var path = layout + Suffix;
         return File.Exists(path) ? path : null;
+    }
+
+    public static ScanPlacement? ReadPlacement(string layout)
+    {
+        var path = layout + PlacementSuffix;
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var placement = JsonSerializer.Deserialize<ScanPlacement>(File.ReadAllText(path), Json);
+            return placement is { WidthMm: > 0 and <= 700, HeightMm: > 0 and <= 700, CenterMm: >= 0, TopMm: >= 0 and <= 700 }
+                && placement.CenterMm <= placement.WidthMm ? placement : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
     public static void Save(Bitmap scan, Rect crop, string destination)
@@ -41,14 +57,24 @@ internal static class ChequeScan
         finally { File.Delete(stage); }
     }
 
-    public static Bitmap Overlay(Bitmap printing, Bitmap guide)
+    public static Bitmap Overlay(Bitmap printing, Bitmap guide, PreviewPage? page = null, ScanPlacement? placement = null)
     {
         var composite = new RenderTargetBitmap(printing.PixelSize);
         try
         {
             using var drawing = composite.CreateDrawingContext();
             var area = new Rect(composite.Size);
-            drawing.DrawImage(guide, area);
+            var guideArea = area;
+            if (placement is not null && page is { Width10: > 0, Height10: > 0 })
+            {
+                var widthMm = page.Width10 / 10d;
+                var heightMm = page.Height10 / 10d;
+                guideArea = new Rect((widthMm / 2 - placement.CenterMm) * area.Width / widthMm,
+                    placement.TopMm * area.Height / heightMm,
+                    placement.WidthMm * area.Width / widthMm, placement.HeightMm * area.Height / heightMm);
+            }
+            drawing.FillRectangle(Brushes.White, area);
+            drawing.DrawImage(guide, guideArea);
             using (drawing.PushRenderOptions(new RenderOptions { BitmapBlendingMode = BitmapBlendingMode.Multiply }))
                 drawing.DrawImage(printing, area);
             return composite;

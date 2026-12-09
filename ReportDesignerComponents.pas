@@ -260,7 +260,8 @@ begin
     MessageDlg('這個元件已鎖定，無法調整。',mtInformation,[mbOK],0);
     Exit;
   end;
-  Paper := ReportPaper(FDesigner.Page,'');
+  if Assigned(CurReport) then Paper := ReportPaper(FDesigner.Page,'',CurReport.KeyWords)
+  else Paper := ReportPaper(FDesigner.Page,'');
   if (Paper.Width10 <= 0) or (Paper.Height10 <= 0) or
     (FDesigner.Page.PrnInfo.PgW <= 0) or (FDesigner.Page.PrnInfo.PgH <= 0) then
   begin

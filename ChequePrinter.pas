@@ -26,7 +26,7 @@ type
   end;
   TPrinterPapers = array of TPrinterPaper;
 
-function ReportPaper(Page: TfrPage; const Template: string): TChequePaper;
+function ReportPaper(Page: TfrPage; const Template: string; const ReportKeywords: string = ''): TChequePaper;
 function ReadPrinterMedia: TPrinterChoices;
 function ReadPrinterTrays: TPrinterChoices;
 function ReadPrinterPapers: TPrinterPapers;
@@ -40,7 +40,7 @@ uses SysUtils, Classes, TypInfo, LR_Prntr, LazUTF8
   {$IFDEF WINDOWS}, Windows, OSPrinters, WinUtilPrn{$ENDIF}
   {$IFDEF LINUX}, Types, OSPrinters{$ENDIF};
 
-function ReportPaper(Page: TfrPage; const Template: string): TChequePaper;
+function ReportPaper(Page: TfrPage; const Template, ReportKeywords: string): TChequePaper;
 const
   PagePath = 'LazReport/Pages/Page1/';
   ExactPaperPrefix = 'CheckbookPaperSize=';
@@ -55,7 +55,7 @@ begin
   Width := Page.Width;
   Height := Page.Height;
   Units := puPoints;
-  Keywords := '';
+  Keywords := ReportKeywords;
   if Prn.UseVirtualPrinter then Units := puTenthsMM;
   if SameText(ExtractFileExt(Template),'.lrf') then
   begin

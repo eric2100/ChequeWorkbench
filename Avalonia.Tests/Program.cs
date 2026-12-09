@@ -68,12 +68,12 @@ static async Task VerifyPreview(string folder)
         AmountWords = "壹仟貳佰元整",
         Memo = "存根備註測試"
     }, png);
-    if (page.Width is < 594 or > 596 || page.Height is < 841 or > 843
-        || page.PaperCode != 9 || page.Width10 != 2100 || page.Height10 != 2970
+    if (page.Width is < 251 or > 253 || page.Height is < 651 or > 653
+        || page.PaperCode != 256 || page.Width10 != 890 || page.Height10 != 2300
         || !page.Fields.Any(field => field.Value == "1,200.-")
         || !page.Fields.Any(field => field.Value == "存根備註測試")
         || new FileInfo(png).Length == 0)
-        throw new InvalidOperationException("Unexpected A4 preview data.");
+        throw new InvalidOperationException("Unexpected 89 × 230 mm preview data.");
 
     using var bitmap = new Bitmap(png);
     var calls = 0;
@@ -81,7 +81,8 @@ static async Task VerifyPreview(string folder)
     const string otherPrinter = "FX ApeosPort-IV C3375 PCL 6（重新導向 1）";
     string? printedTo = null;
     PrintSettings? submittedSettings = null;
-    var window = new PrintPreviewWindow("合作金庫", page, bitmap,
+    var a4 = page with { PaperCode = 9, Width = 595, Height = 842, Width10 = 2100, Height10 = 2970 };
+    var window = new PrintPreviewWindow("合作金庫", a4, bitmap,
         new PrinterCatalog([defaultPrinter, otherPrinter], defaultPrinter), defaultPrinter, (_, printer, settings) =>
     {
         calls++;
