@@ -103,6 +103,14 @@
       <Setter Property="Padding" Value="12,7" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+    <Style Selector="Window.workbench :is(TextBox)">
+      <Setter Property="SelectionBrush" Value="{DynamicResource WorkbenchAccent}" />
+      <Setter Property="SelectionForegroundBrush" Value="{DynamicResource WorkbenchPaper}" />
+    </Style>
+    <Style Selector="Window.workbench :is(SelectableTextBlock)">
+      <Setter Property="SelectionBrush" Value="{DynamicResource WorkbenchAccent}" />
+      <Setter Property="SelectionForegroundBrush" Value="{DynamicResource WorkbenchPaper}" />
+    </Style>
     <Style Selector="Window.workbench :is(TextBox), Window.workbench :is(ComboBox), Window.workbench :is(Button).command">
       <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorder}" />
     </Style>

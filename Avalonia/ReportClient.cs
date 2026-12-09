@@ -11,11 +11,12 @@ namespace ChequeWorkbench.Avalonia;
 internal enum FieldKind { ChequeDate, Payee, Amount, Words, StubDate, StubPayee, Memo, Text, Date }
 internal sealed record ReportField(string Key, string Label, FieldKind Kind);
 internal sealed record PreviewField(string Label, string Value);
-internal sealed record PreviewPage(int Width, int Height, int PaperCode, int Width10, int Height10, PreviewField[] Fields);
+internal sealed record PreviewPage(int Width, int Height, int PaperCode, int Width10, int Height10, PreviewField[] Fields, bool Landscape = false);
 internal sealed record PrinterCatalog(string[] Printers, string DefaultPrinter);
 internal sealed record PrinterChoice(string Key, string Label);
-internal sealed record PrinterOptions(PrinterChoice[] Media, PrinterChoice[] Trays);
-internal sealed record PrintSettings(bool Direct, string Color, string Media, string Tray);
+internal sealed record PrinterPaper(string Key, string Label, int Width10, int Height10);
+internal sealed record PrinterOptions(PrinterChoice[] Media, PrinterChoice[] Trays, PrinterPaper[]? Papers = null);
+internal sealed record PrintSettings(bool Direct, string Color, string Media, string Tray, string Paper = "");
 internal sealed record PrintResult(bool Printed, string? Printer);
 
 internal static class ReportClient

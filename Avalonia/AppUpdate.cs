@@ -13,8 +13,9 @@ namespace ChequeWorkbench.Avalonia;
 
 internal static class AppUpdate
 {
-    private const string WindowsAsset = "Checkbook-Avalonia-win-x64.exe";
-    private static readonly string[] WindowsFileNames = [WindowsAsset, "ChequeWorkbench-Avalonia-win-x64.exe"];
+    private const string WindowsAsset = "checkbook.exe";
+    private static readonly string[] WindowsFileNames =
+        [WindowsAsset, "Checkbook-Avalonia-win-x64.exe", "ChequeWorkbench-Avalonia-win-x64.exe"];
     private const string LinuxExecutable = "/usr/lib/chequeworkbench/ChequeWorkbench-Avalonia-ubuntu-x64";
     private const string LinuxInstaller = "/usr/lib/chequeworkbench/install-update";
     private const string LinuxLauncher = "/usr/bin/chequeworkbench";

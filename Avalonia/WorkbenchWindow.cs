@@ -145,7 +145,7 @@ internal sealed partial class WorkbenchWindow : Window
         try { archivedDefault = ArchivePreviousDefaultTemplate(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { archiveError = ex; }
         ListTemplates();
-        try { await Select(new Cheque()); }
+        try { await SelectStartupTemplate(); }
         catch (Exception ex) when (File.Exists(Coop))
         {
             ShowEntry(new Cheque(), "", await ReportClient.Inputs(""));
@@ -158,6 +158,32 @@ internal sealed partial class WorkbenchWindow : Window
             Status("無法備份舊版型，已保留目前的合作金庫版型。", true, archiveError.Message);
         else
             Status(archivedDefault ? "已備份舊合作金庫版型，改用修正後的內建版型。" : "");
+    }
+
+    private async Task SelectStartupTemplate()
+    {
+        var saved = PortableData.ReadDefaultTemplate(folder);
+        if (saved.Length != 0 && saved != ChequeStore.DefaultTemplate && templates.Items.Contains(saved))
+        {
+            try
+            {
+                await Select(new Cheque { TemplateId = saved });
+                return;
+            }
+            catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("Could not open saved default template {0}: {1}", saved, error.Message);
+            }
+        }
+        await Select(new Cheque());
+    }
+
+    private Task SetDefaultTemplate()
+    {
+        if (IsArchivedLayout) throw new InvalidOperationException("請先選擇銀行版型清單中的版型。");
+        PortableData.SaveDefaultTemplate(folder, current.TemplateId);
+        Status($"下次開啟程式會先選用「{DisplayName(current.TemplateId)}」。");
+        return Task.CompletedTask;
     }
 
     private bool ArchivePreviousDefaultTemplate()
@@ -564,13 +590,28 @@ internal sealed partial class WorkbenchWindow : Window
             var page = await ReportClient.PreparePreview(previewLayout, entry, image);
             var catalog = await printers;
             using var bitmap = new Bitmap(image);
+            using var guide = PreviewGuide(ChequeScan.AttachedTo(ScanLayout(entry.TemplateId)), bitmap);
             var preview = new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap, catalog, selectedPrinter,
-                (owner, printer, settings) => ReportClient.Print(previewLayout, entry, owner, printer, settings));
+                (owner, printer, settings) => ReportClient.Print(previewLayout, entry, owner, printer, settings),
+                defaults: PrintPreferences.Load(folder), saveDefaults: preferences => preferences.Save(folder),
+                scanPreview: guide);
             await preview.ShowDialog(this);
             if (preview.SelectedPrinter is { } printer) selectedPrinter = printer;
             Status("");
         }
         finally { temporary.Delete(recursive: true); }
+    }
+
+    private static Bitmap? PreviewGuide(string? path, Bitmap printing)
+    {
+        if (path is null) return null;
+        try
+        {
+            using var guide = new Bitmap(path);
+            return ChequeScan.Overlay(printing, guide);
+        }
+        catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException
+            or UnauthorizedAccessException) { return null; }
     }
 
     private Task Save()
@@ -651,7 +692,7 @@ internal sealed partial class WorkbenchWindow : Window
     {
         if (!CanDeleteTemplate || !await CanDiscard()) return;
         var name = current.TemplateId;
-        if (!await Ask("刪除銀行版型", $"要刪除「{name}」嗎？已儲存的支票仍可使用這個版型補印。", "刪除", "取消")) return;
+        if (!await Ask("移除銀行版型", $"要從清單移除「{name}」嗎？已儲存的支票仍可使用這個版型補印。", "移除", "取消")) return;
 
         var defaultLayout = LayoutFor("");
         ReportField[] definitions;
@@ -669,7 +710,28 @@ internal sealed partial class WorkbenchWindow : Window
         Status($"已從銀行版型清單移除「{name}」。");
     }
 
-    private Task Design() => OpenDesigner(null);
+    private string ScanLayout(string templateId) => templateId.Length == 0
+        ? Coop : Path.Combine(Library, templateId + ".lrf");
+
+    private Task Design() => OpenDesigner(ChequeScan.AttachedTo(ScanLayout(current.TemplateId)));
+
+    private async Task SetChequeScan()
+    {
+        var images = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "選擇支票掃描圖",
+            FileTypeFilter = [new FilePickerFileType("支票掃描圖")
+                { Patterns = ["*.jpg", "*.jpeg", "*.png", "*.JPG", "*.JPEG", "*.PNG"] }]
+        });
+        if (images.Count == 0) return;
+        var image = images[0].TryGetLocalPath()
+            ?? throw new InvalidOperationException("請選擇已下載到這台電腦的圖片。");
+        using var scan = new Bitmap(image);
+        var crop = await new ChequeScanWindow(scan).ShowDialog<Rect?>(this);
+        if (crop is not { } area) return;
+        ChequeScan.Save(scan, area, ScanLayout(current.TemplateId) + ChequeScan.Suffix);
+        Status("已設定支票底圖。可在版型設計和列印預覽核對位置。");
+    }
 
     private async Task DesignWithScan()
     {

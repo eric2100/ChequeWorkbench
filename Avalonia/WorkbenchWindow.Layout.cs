@@ -100,13 +100,24 @@ internal sealed partial class WorkbenchWindow
         }, templates, letter: 'B');
 
         var templateMenu = new MenuFlyout();
-        templateMenu.Items.Add(MenuAction("匯入版型…", "Ctrl+I", 'I', Import));
-        templateMenu.Items.Add(MenuAction("複製目前的版型…", "Ctrl+Shift+D", 'C', Copy));
-        templateMenu.Items.Add(MenuAction("調整套印版型…", "Ctrl+Shift+E", 'L', Design));
-        templateMenu.Items.Add(MenuAction("用 A4 掃描圖定位…", "Ctrl+Shift+J", 'J', DesignWithScan));
-        deleteTemplate = MenuAction("刪除銀行版型…", "Ctrl+Shift+Delete", 'V', DeleteTemplate, () => CanDeleteTemplate);
+        templateMenu.Items.Add(MenuAction("編輯套印位置…", "Ctrl+Shift+E", 'L', Design, flyout: templateMenu,
+            help: "開啟設計器，可移動欄位或修改版型紙張。"));
+        templateMenu.Items.Add(MenuGroup("掃描底圖",
+            MenuAction("儲存支票底圖…", "Ctrl+Shift+G", 'G', SetChequeScan, flyout: templateMenu,
+                help: "把掃描圖存到這個版型，供設計和列印預覽對位。"),
+            MenuAction("用 A4 底圖置中…", "Ctrl+Shift+J", 'J', DesignWithScan, flyout: templateMenu,
+                help: "把支票對齊 A4 中線，底圖只在本次設計顯示。")));
+        templateMenu.Items.Add(MenuAction("設為預設版型", "Ctrl+Shift+K", 'K', SetDefaultTemplate,
+            () => !IsArchivedLayout, flyout: templateMenu, help: "下次開啟程式時選用這個版型。"));
+
+        deleteTemplate = MenuAction("移除目前版型…", "Ctrl+Shift+Delete", 'V', DeleteTemplate,
+            () => CanDeleteTemplate, flyout: templateMenu, help: "從選單移除，舊支票紀錄仍可補印。");
         deleteTemplate.IsEnabled = false;
-        templateMenu.Items.Add(deleteTemplate);
+        templateMenu.Items.Add(new Separator());
+        templateMenu.Items.Add(MenuGroup("版型檔案",
+            MenuAction("匯入版型…", "Ctrl+I", 'I', Import, flyout: templateMenu),
+            MenuAction("複製目前版型…", "Ctrl+Shift+D", 'C', Copy, flyout: templateMenu),
+            new Separator(), deleteTemplate));
         var manage = FlyoutCommand("管理版型", "Alt+M", 'M', templateMenu);
 
         var helpMenu = new MenuFlyout();
@@ -467,17 +478,36 @@ internal sealed partial class WorkbenchWindow
         return button;
     }
 
-    private MenuItem MenuAction(string label, string keys, char letter, Func<Task> action, Func<bool>? available = null)
+    private static MenuItem MenuGroup(string label, params Control[] commands)
+    {
+        var group = new MenuItem { Header = label };
+        AutomationProperties.SetName(group, label);
+        foreach (var command in commands) group.Items.Add(command);
+        return group;
+    }
+
+    private MenuItem MenuAction(string label, string keys, char letter, Func<Task> action,
+        Func<bool>? available = null, MenuFlyout? flyout = null, string? help = null)
     {
         var gesture = KeyGesture.Parse(keys);
         var item = new MenuItem { Header = label, InputGesture = gesture, HotKey = gesture };
         AutomationProperties.SetName(item, label);
-        shortcuts.Add(keys, label, () =>
+
+        async Task Activate()
         {
-            if (item.Parent is MenuFlyoutPresenter menu) menu.Close();
-            _ = Run(action);
-        }, item, available, letter: letter);
-        item.Click += async (_, _) => await Run(action);
+            if (available?.Invoke() == false) return;
+            if (flyout is { IsOpen: true }) flyout.Hide();
+            else if (item.Parent is MenuFlyoutPresenter menu) menu.Close();
+            await Run(action);
+        }
+
+        shortcuts.Add(keys, label, () => _ = Activate(), item, available, letter: letter);
+        if (help is not null)
+        {
+            KeyboardShortcuts.SetHint(item, keys, help, letter);
+            AutomationProperties.SetHelpText(item, help);
+        }
+        item.Click += async (_, _) => await Activate();
         return item;
     }
 }

@@ -32,6 +32,15 @@ begin
     Result.Add(TJSONObject.Create(['key',Choice.Key,'label',Choice.LabelText]));
 end;
 
+function PaperList(const Papers: TPrinterPapers): TJSONArray;
+var PaperChoice: TPrinterPaper;
+begin
+  Result := TJSONArray.Create;
+  for PaperChoice in Papers do
+    Result.Add(TJSONObject.Create(['key',PaperChoice.Key,'label',PaperChoice.LabelText,
+      'width10',PaperChoice.Width10,'height10',PaperChoice.Height10]));
+end;
+
 var
   Request, Reply, Extra: TJSONObject;
   PlacementInput: TJSONData;
@@ -78,7 +87,10 @@ begin
             Printer.PrinterIndex := I;
             Reply.Add('media',ChoiceList(ReadPrinterMedia));
             if Request.Get('operation','') = 'printer-options' then
+            begin
               Reply.Add('trays',ChoiceList(ReadPrinterTrays));
+              Reply.Add('papers',PaperList(ReadPrinterPapers));
+            end;
           end;
         'inputs':
           begin
@@ -128,6 +140,7 @@ begin
                       Settings.Color := Get('color','');
                       Settings.Media := Get('media','');
                       Settings.Tray := Get('tray','');
+                      Settings.Paper := Get('paper','');
                       PrintOptions := @Settings;
                     end;
                   Printed := PrintCheque(Layout,Entry,Request.Get('ownerWindow',Int64(0)),Destination,
@@ -143,6 +156,7 @@ begin
                   Reply.Add('paperCode',Paper.Code);
                   Reply.Add('width10',Paper.Width10);
                   Reply.Add('height10',Paper.Height10);
+                  Reply.Add('landscape',Paper.Orientation in [poLandscape,poReverseLandscape]);
                   Fields := TJSONArray.Create;
                   Reply.Add('fields',Fields);
                   for PreviewField in PreviewFields do

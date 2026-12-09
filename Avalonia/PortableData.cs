@@ -8,6 +8,25 @@ namespace ChequeWorkbench.Avalonia;
 internal static class PortableData
 {
     internal const string ArchivedTemplates = "archived";
+    internal const string DefaultTemplateFileName = "default-template.txt";
+
+    public static string ReadDefaultTemplate(string folder)
+    {
+        try { return File.ReadAllText(Path.Combine(folder, DefaultTemplateFileName)).Trim(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    public static void SaveDefaultTemplate(string folder, string name)
+    {
+        var path = Path.Combine(folder, DefaultTemplateFileName);
+        var staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(staged, name);
+            File.Move(staged, path, overwrite: true);
+        }
+        finally { File.Delete(staged); }
+    }
 
     public static void Prepare(string destination, string? previous)
     {
@@ -37,12 +56,24 @@ internal static class PortableData
                     || path.EndsWith(".lrf.bak", StringComparison.OrdinalIgnoreCase)))
                 File.Copy(source, Path.Combine(stage, Path.GetFileName(source)));
 
+            var defaultScan = ChequeScan.AttachedTo(Path.Combine(previous, "cheque.lrf"));
+            if (defaultScan is not null)
+                File.Copy(defaultScan, Path.Combine(stage, Path.GetFileName(defaultScan)));
+
+            foreach (var name in new[] { PrintPreferences.FileName, DefaultTemplateFileName })
+            {
+                var preference = Path.Combine(previous, name);
+                if (File.Exists(preference)) File.Copy(preference, Path.Combine(stage, name));
+            }
+
             foreach (var subdirectory in new[] { "templates", Path.Combine("templates", ArchivedTemplates) })
             {
                 var previousTemplates = Path.Combine(previous, subdirectory);
                 if (!Directory.Exists(previousTemplates)) continue;
                 var templates = Directory.CreateDirectory(Path.Combine(stage, subdirectory));
-                foreach (var source in Directory.EnumerateFiles(previousTemplates, "*.lrf"))
+                foreach (var source in Directory.EnumerateFiles(previousTemplates).Where(path =>
+                    path.EndsWith(".lrf", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".lrf" + ChequeScan.Suffix, StringComparison.OrdinalIgnoreCase)))
                     File.Copy(source, Path.Combine(templates.FullName, Path.GetFileName(source)));
             }
 

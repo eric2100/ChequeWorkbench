@@ -8,9 +8,11 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Media;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
@@ -88,7 +90,8 @@ static async Task VerifyPreview(string folder)
         return Task.FromResult(calls == 2 ? new PrintResult(true, defaultPrinter) : new PrintResult(false, null));
     }, name => Task.FromResult(name == otherPrinter
         ? new PrinterOptions([new("285", "厚紙1（106–169 g/m²）"), new("280", "厚紙2（170–256 g/m²）")],
-            [new("257", "外送紙匣"), new("1", "紙匣 1")])
+            [new("257", "外送紙匣"), new("1", "紙匣 1")],
+            [new("197", "支票 (89x230mm)", 890, 2300), new("8", "A3", 2970, 4200)])
         : new PrinterOptions([], [])));
     window.Show();
     await Task.Delay(50);
@@ -116,6 +119,9 @@ static async Task VerifyPreview(string folder)
     var color = Named<ComboBox>(window, "色彩");
     var media = Named<ComboBox>(window, "紙張種類");
     var tray = Named<ComboBox>(window, "紙匣");
+    var paperSize = Named<ComboBox>(window, "紙張尺寸");
+    Require(window, paperSize.IsEnabled && paperSize.SelectedItem is PrinterPaper { Key: "", Width10: 2100 }
+        && paperSize.Items.OfType<PrinterPaper>().Any(option => option is { Key: "197", Width10: 890, Height10: 2300 }));
     Require(window, media.IsEnabled && media.Items.OfType<PrinterChoice>().Any(option => option.Key == "280"));
     Require(window, tray.IsEnabled && tray.Items.OfType<PrinterChoice>().Any(option => option.Label == "外送紙匣"));
     Require(window, AutomationProperties.GetAcceleratorKey(zoom) == "Alt+Z"
@@ -172,6 +178,11 @@ static async Task VerifyPreview(string folder)
     Press(window, Key.Escape);
     Require(window, window.IsVisible);
     tray.IsDropDownOpen = false;
+    Press(window, Key.O, KeyModifiers.Alt);
+    Require(window, paperSize.IsDropDownOpen);
+    Press(window, Key.Escape);
+    Require(window, window.IsVisible);
+    paperSize.IsDropDownOpen = false;
     Press(window, Key.F1);
     await Task.Delay(40);
     var shortcutHelp = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤操作");
@@ -186,15 +197,51 @@ static async Task VerifyPreview(string folder)
     color.SelectedIndex = 1;
     media.SelectedIndex = 2;
     tray.SelectedIndex = 1;
+    var sheet = Named<Image>(window, "套印紙張預覽");
+    var originalWidth = sheet.Width;
+    paperSize.SelectedItem = paperSize.Items.OfType<PrinterPaper>().Single(option => option.Key == "8");
+    Require(window, sheet.Width == originalWidth && sheet.Parent is Border stock && stock.Width > sheet.Width);
     window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Alt);
     Require(window, calls == 2 && printedTo is otherPrinter && window.SelectedPrinter is defaultPrinter
-        && submittedSettings == new PrintSettings(true, "mono", "280", "257"));
-    Require(window, !tray.IsEnabled && tray.SelectedIndex == 0);
+        && submittedSettings == new PrintSettings(true, "mono", "280", "257", "8"));
+    Require(window, !tray.IsEnabled && tray.SelectedIndex == 0
+        && !paperSize.IsEnabled && paperSize.SelectedItem is PrinterPaper { Key: "" });
     await SelectSingleKey(window, "p");
     Require(window, calls == 3 && printedTo is defaultPrinter && window.OwnedWindows.Count == 0
         && submittedSettings == new PrintSettings(true, "mono", "", ""));
     Press(window, Key.Escape);
     Require(window, !window.IsVisible);
+
+    var preset = new PrintPreferences(otherPrinter, new PrintSettings(true, "", "514", "4"));
+    preset.Save(folder);
+    var customPage = page with { PaperCode = 256, Width10 = 850, Height10 = 2280 };
+    var withDefaults = new PrintPreviewWindow("合作金庫", customPage, bitmap,
+        new PrinterCatalog([defaultPrinter, otherPrinter], defaultPrinter), defaultPrinter, (_, printerName, settings) =>
+    {
+        printedTo = printerName;
+        submittedSettings = settings;
+        return Task.FromResult(new PrintResult(false, null));
+    }, _ => Task.FromResult(new PrinterOptions([new("514", "厚紙1")], [new("4", "紙盤5(手送)")],
+        [new("9", "A4", 2100, 2970)])),
+        defaults: PrintPreferences.Load(folder), saveDefaults: preferences => preferences.Save(folder));
+    withDefaults.Show();
+    await Task.Delay(40);
+    Require(withDefaults, withDefaults.SelectedPrinter == otherPrinter
+        && Named<CheckBox>(withDefaults, "直接列印").IsChecked == true
+        && (Named<ComboBox>(withDefaults, "紙張種類").SelectedItem as PrinterChoice)?.Key == "514"
+        && (Named<ComboBox>(withDefaults, "紙匣").SelectedItem as PrinterChoice)?.Key == "4"
+        && HasText(withDefaults, "自訂紙張 · 85 × 228 mm"));
+    Press(withDefaults, Key.P, KeyModifiers.Control);
+    Require(withDefaults, printedTo == otherPrinter && submittedSettings == preset.Settings);
+    Named<CheckBox>(withDefaults, "直接列印").IsChecked = false;
+    Named<ComboBox>(withDefaults, "紙張尺寸").SelectedIndex = 1;
+    Click(withDefaults, "設為預設");
+    Require(withDefaults, PrintPreferences.Load(folder) == preset with { Settings = preset.Settings with { Direct = false } });
+    Named<ComboBox>(withDefaults, "印表機").SelectedItem = defaultPrinter;
+    Require(withDefaults, Named<ComboBox>(withDefaults, "紙張種類").SelectedIndex == 0
+        && Named<ComboBox>(withDefaults, "紙匣").SelectedIndex == 0
+        && Named<CheckBox>(withDefaults, "直接列印").IsChecked == false);
+    withDefaults.Close();
 
     var empty = new PrintPreviewWindow("合作金庫", page, bitmap, new PrinterCatalog([], ""), null,
         (_, _, _) => throw new InvalidOperationException("Print must be disabled without printers."));
@@ -269,21 +316,35 @@ static async Task VerifyTemplateDeletion(string folder)
     var bank = Named<ComboBox>(window, "銀行版型");
     var manage = Named<Button>(window, "管理版型");
     var menu = (MenuFlyout)manage.Flyout!;
-    var remove = menu.Items.OfType<MenuItem>().Single(item => item.Header is "刪除銀行版型…");
+    var remove = MenuCommand(menu, "版型檔案", "移除目前版型…");
     Require(window, !remove.IsEnabled);
     bank.SelectedItem = template;
     await Ready(window);
     Require(window, remove.IsEnabled);
 
+    Press(window, Key.K, KeyModifiers.Control | KeyModifiers.Shift);
+    await Ready(window);
+    Require(window, PortableData.ReadDefaultTemplate(folder) == template);
+    window.Close();
+
+    window = new WorkbenchWindow(folder);
+    window.Show();
+    await Ready(window);
+    bank = Named<ComboBox>(window, "銀行版型");
+    manage = Named<Button>(window, "管理版型");
+    menu = (MenuFlyout)manage.Flyout!;
+    remove = MenuCommand(menu, "版型檔案", "移除目前版型…");
+    Require(window, bank.SelectedItem is template && remove.IsEnabled);
+
     Press(window, Key.Delete, KeyModifiers.Control | KeyModifiers.Shift);
-    var confirmation = window.OwnedWindows.Single(dialog => dialog.Title == "刪除銀行版型");
+    var confirmation = window.OwnedWindows.Single(dialog => dialog.Title == "移除銀行版型");
     Click(confirmation, "取消");
     await Ready(window);
     Require(window, File.Exists(active) && !File.Exists(archived) && bank.SelectedItem is template);
 
     Press(window, Key.Delete, KeyModifiers.Control | KeyModifiers.Shift);
-    confirmation = window.OwnedWindows.Single(dialog => dialog.Title == "刪除銀行版型");
-    Click(confirmation, "刪除");
+    confirmation = window.OwnedWindows.Single(dialog => dialog.Title == "移除銀行版型");
+    Click(confirmation, "移除");
     await Ready(window);
     Require(window, !File.Exists(active) && File.ReadAllBytes(archived).SequenceEqual(original)
         && !bank.Items.Contains(template) && bank.SelectedItem is "合作金庫" && !remove.IsEnabled);
@@ -292,6 +353,7 @@ static async Task VerifyTemplateDeletion(string folder)
     var reopened = new WorkbenchWindow(folder);
     reopened.Show();
     await Ready(reopened);
+    Require(reopened, Named<ComboBox>(reopened, "銀行版型").SelectedItem is "合作金庫");
     var history = Named<ListBox>(reopened, "支票紀錄");
     history.SelectedIndex = 0;
     Press(reopened, Key.O, KeyModifiers.Control);
@@ -314,6 +376,7 @@ static async Task VerifyTemplateDeletion(string folder)
 
 static async Task VerifyForm(string folder)
 {
+    Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
     var window = new WorkbenchWindow(folder);
     window.Show();
     await Ready(window);
@@ -379,6 +442,7 @@ static async Task VerifyForm(string folder)
     await Ready(window);
     Require(window, HasText(window, "已載入紀錄 #1") && Amount(window).Text == "10002"
         && Words(window).Text == "壹萬零貳元整" && Whole(window).IsChecked == true);
+    VerifySelectedWords(window);
     Require(window, Named<TextBox>(window, "支票抬頭").Text == "支票新抬頭"
         && Named<TextBox>(window, "存根抬頭").Text == "不同存根");
 
@@ -423,6 +487,7 @@ static async Task VerifyForm(string folder)
     Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
     await Task.Delay(40);
     Require(window, window.ActualThemeVariant == ThemeVariant.Dark && HasText(window, "編輯支票 #1"));
+    VerifySelectedWords(window);
     await VerifyHelpAndUpdate(window);
     window.Close();
 }
@@ -437,10 +502,14 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
     help.Flyout!.Hide();
     var manage = Named<Button>(window, "管理版型");
     Press(window, Key.M, KeyModifiers.Alt);
-    Require(window, manage.Flyout is MenuFlyout { IsOpen: true } menu
-        && menu.Items.OfType<MenuItem>().Any(item => item.Header is "用 A4 掃描圖定位…"
-            && AutomationProperties.GetAcceleratorKey(item) == "Ctrl+Shift+J"));
-    manage.Flyout!.Hide();
+    var menu = (MenuFlyout)manage.Flyout!;
+    Require(window, menu.IsOpen
+        && menu.Items.OfType<MenuItem>().Select(item => item.Header).SequenceEqual(
+            new[] { "編輯套印位置…", "掃描底圖", "設為預設版型", "版型檔案" }));
+    Require(window, AutomationProperties.GetAcceleratorKey(MenuCommand(menu, "掃描底圖", "儲存支票底圖…")) == "Ctrl+Shift+G"
+        && AutomationProperties.GetAcceleratorKey(MenuCommand(menu, "掃描底圖", "用 A4 底圖置中…")) == "Ctrl+Shift+J"
+        && AutomationProperties.GetAcceleratorKey(MenuCommand(menu, "版型檔案", "匯入版型…")) == "Ctrl+I");
+    menu.Hide();
     Press(window, Key.F1);
     await Task.Delay(40);
     var keyboard = window.OwnedWindows.Single(dialog => dialog.Title == "鍵盤操作");
@@ -461,13 +530,15 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
     var body = "## 調整項目\n" + string.Join('\n', Enumerable.Repeat("- 保留原有版型", 32));
     var assetNames = new Dictionary<AppUpdate.Distribution, string>
     {
-        [AppUpdate.Distribution.Windows] = "Checkbook-Avalonia-win-x64.exe",
+        [AppUpdate.Distribution.Windows] = "checkbook.exe",
         [AppUpdate.Distribution.UbuntuPortable] = "ChequeWorkbench-Avalonia-ubuntu-x64.tar.gz",
         [AppUpdate.Distribution.UbuntuDeb] = "chequeworkbench_99.2.0_amd64.deb"
     };
     var assets = assetNames.Values.Select(name => new { name, size = 3, digest }).ToList();
     assets.Insert(0, new { name = "chequeworkbench_99.1.0_amd64.deb", size = 3, digest });
+    const string previousWindows = "Checkbook-Avalonia-win-x64.exe";
     const string legacyWindows = "ChequeWorkbench-Avalonia-win-x64.exe";
+    assets.Insert(0, new { name = previousWindows, size = 3, digest });
     assets.Insert(0, new { name = legacyWindows, size = 3, digest });
     var json = JsonSerializer.Serialize(new { tag_name = "v99.2.0", body, assets });
     foreach (var (distribution, name) in assetNames)
@@ -477,9 +548,11 @@ static async Task VerifyHelpAndUpdate(WorkbenchWindow window)
     }
     var windows = AppUpdate.Distribution.Windows;
     var windowsName = assetNames[windows];
-    Require(window, AppUpdate.ReadRelease(json.Replace(windowsName, "unused.exe"), windows)?.Asset == legacyWindows);
-    Require(window, AppUpdate.ReadRelease(json.Replace(legacyWindows, "unused.exe"), windows)?.Asset == windowsName);
+    var previousRelease = json.Replace(windowsName, "unused.exe");
+    Require(window, AppUpdate.ReadRelease(previousRelease, windows)?.Asset == previousWindows);
+    Require(window, AppUpdate.ReadRelease(previousRelease.Replace(previousWindows, "unused.exe"), windows)?.Asset == legacyWindows);
     Require(window, AppUpdate.IsWindowsUpdateTarget(windowsName)
+        && AppUpdate.IsWindowsUpdateTarget(previousWindows)
         && AppUpdate.IsWindowsUpdateTarget(legacyWindows.ToUpperInvariant())
         && !AppUpdate.IsWindowsUpdateTarget("unused.exe"));
     var deb = AppUpdate.Distribution.UbuntuDeb;
@@ -567,11 +640,47 @@ static IEnumerable<T> Controls<T>(Window window) where T : Control =>
 static T Named<T>(Window window, string name) where T : Control =>
     Controls<T>(window).Single(t => AutomationProperties.GetName(t) == name);
 
+static MenuItem MenuCommand(MenuFlyout menu, string group, string label) =>
+    menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, group))
+        .Items.OfType<MenuItem>().Single(item => Equals(item.Header, label));
+
 static TextBox Amount(Window window) => Named<TextBox>(window, "金額（新臺幣元）");
 static bool AmountErrorFrameVisible(Window window) =>
     Controls<Border>(window).Single(border => border.Classes.Contains("amount-error-frame")) is
         { IsEffectivelyVisible: true, BorderBrush: not null, BorderThickness.Left: 2 };
 static TextBox Words(Window window) => Named<TextBox>(window, "中文金額");
+
+static void VerifySelectedWords(Window window)
+{
+    var words = Words(window);
+    words.Focus();
+    words.SelectAll();
+    if (string.IsNullOrEmpty(words.Text) || words.SelectedText != words.Text)
+        throw new InvalidOperationException("The formatted Chinese amount was not selected.");
+
+    var presenter = words.GetVisualDescendants().OfType<TextPresenter>().Single();
+    if (presenter.SelectionForegroundBrush is not ISolidColorBrush foreground
+        || presenter.SelectionBrush is not ISolidColorBrush background
+        || foreground.Color.A != 255 || background.Color.A != 255)
+        throw new InvalidOperationException("Selected text does not have an explicit opaque foreground and background.");
+
+    var first = RelativeLuminance(foreground.Color);
+    var second = RelativeLuminance(background.Color);
+    var contrast = (Math.Max(first, second) + .05) / (Math.Min(first, second) + .05);
+    if (contrast < 7)
+        throw new InvalidOperationException($"Selection contrast is {contrast:F2}:1 in {window.ActualThemeVariant}.");
+}
+
+static double RelativeLuminance(Color color)
+{
+    static double Linearize(byte component)
+    {
+        var srgb = component / 255d;
+        return srgb <= .04045 ? srgb / 12.92 : Math.Pow((srgb + .055) / 1.055, 2.4);
+    }
+
+    return .2126 * Linearize(color.R) + .7152 * Linearize(color.G) + .0722 * Linearize(color.B);
+}
 static CheckBox Whole(Window window) => Controls<CheckBox>(window).Single();
 static bool HasText(Window window, string text) => Controls<TextBlock>(window).Any(t => t.IsEffectivelyVisible && t.Text == text);
 

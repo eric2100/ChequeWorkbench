@@ -134,7 +134,7 @@ internal sealed class ScanAlignmentWindow : Window
         return new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 12, Children = { left, right } };
     }
 
-    private static (double Left, double Right)? DetectEdges(Bitmap scan)
+    internal static (double Left, double Right)? DetectEdges(Bitmap scan)
     {
         var size = scan.PixelSize;
         double ratio = 280.0 / Math.Max(size.Width, size.Height);

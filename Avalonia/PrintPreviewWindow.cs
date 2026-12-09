@@ -19,6 +19,8 @@ internal sealed class PrintPreviewWindow : Window
     private readonly PreviewPage page;
     private readonly Func<IntPtr, string?, PrintSettings, Task<PrintResult>> printPage;
     private readonly Func<string, Task<PrinterOptions>> readPrinterOptions;
+    private readonly Action<PrintPreferences>? saveDefaults;
+    private readonly bool canPrint;
     private readonly List<string> printers;
     private readonly ComboBox printer = new() { Height = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ScrollViewer viewport = new()
@@ -30,9 +32,12 @@ internal sealed class PrintPreviewWindow : Window
         Focusable = true
     };
     private readonly Image sheet = new() { Stretch = Stretch.Fill };
+    private readonly Border outputSheet = new() { Background = Brushes.White, ClipToBounds = true,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border paperSurface = new() { Background = Brushes.Transparent, Padding = new Thickness(24) };
     private readonly ComboBox zoom = new() { MinWidth = 118, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly ComboBox color = new() { ItemsSource = new[] { "印表機預設", "黑白", "彩色" }, SelectedIndex = 0 };
+    private readonly ComboBox paperSize = new() { MaxDropDownHeight = 360 };
     private readonly ComboBox media = new() { MaxDropDownHeight = 360 };
     private readonly ComboBox tray = new() { MaxDropDownHeight = 360 };
     private readonly CheckBox direct = new() { Content = "直接列印", MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center };
@@ -41,6 +46,7 @@ internal sealed class PrintPreviewWindow : Window
     private readonly Border detailPane = new() { Classes = { "paper", "rule" } };
     private readonly Button print = new() { Classes = { "command", "primary" } };
     private readonly Button close = new() { Classes = { "command" } };
+    private readonly Button save = new() { Content = "設為預設", MinHeight = 44, Classes = { "command" } };
     private readonly ToggleButton details = new()
     {
         IsChecked = true, VerticalContentAlignment = VerticalAlignment.Center
@@ -49,6 +55,9 @@ internal sealed class PrintPreviewWindow : Window
     private readonly Grid settingsGrid = new() { ColumnSpacing = 12, RowSpacing = 8 };
     private readonly Grid body = new() { ColumnDefinitions = new ColumnDefinitions("*,280") };
     private bool printing;
+    private bool loadingOptions;
+    private bool optionsAvailable;
+    private PrintPreferences? defaults;
     private bool compact;
     private bool twoToolbarRows;
     private bool twoSettingsRows;
@@ -65,13 +74,18 @@ internal sealed class PrintPreviewWindow : Window
 
     public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, PrinterCatalog? catalog,
         string? selectedPrinter, Func<IntPtr, string?, PrintSettings, Task<PrintResult>> printPage,
-        Func<string, Task<PrinterOptions>>? readPrinterOptions = null)
+        Func<string, Task<PrinterOptions>>? readPrinterOptions = null,
+        PrintPreferences? defaults = null, Action<PrintPreferences>? saveDefaults = null,
+        Bitmap? scanPreview = null)
     {
         this.page = page;
         this.printPage = printPage;
         this.readPrinterOptions = readPrinterOptions ?? ReportClient.GetPrinterOptions;
+        this.defaults = defaults;
+        this.saveDefaults = saveDefaults;
         printers = catalog is null ? [] : new List<string>(catalog.Printers);
-        print.IsEnabled = catalog is null || printers.Count != 0;
+        canPrint = catalog is null || printers.Count != 0;
+        if (defaults is not null && printers.Contains(defaults.Printer)) selectedPrinter = defaults.Printer;
         Title = "列印預覽";
         Width = 1120;
         Height = 790;
@@ -83,12 +97,13 @@ internal sealed class PrintPreviewWindow : Window
         sheet.Source = bitmap;
         AutomationProperties.SetName(sheet, "套印紙張預覽");
         AutomationProperties.SetHelpText(sheet, "可開啟套印內容，用文字核對欄位。");
-        paperSurface.Child = sheet;
+        outputSheet.Child = sheet;
+        paperSurface.Child = outputSheet;
         viewport.Content = paperSurface;
         AutomationProperties.SetName(viewport, "紙張預覽");
         AutomationProperties.SetHelpText(viewport, "放大後可按住滑鼠左鍵拖曳紙張，也可用方向鍵捲動。");
-        sheet.HorizontalAlignment = HorizontalAlignment.Center;
-        sheet.VerticalAlignment = VerticalAlignment.Center;
+        sheet.HorizontalAlignment = HorizontalAlignment.Left;
+        sheet.VerticalAlignment = VerticalAlignment.Top;
         viewport.SizeChanged += (_, _) => ResizePage();
         viewport.PropertyChanged += (_, change) =>
         {
@@ -143,6 +158,28 @@ internal sealed class PrintPreviewWindow : Window
         DockPanel.SetDock(keyboard, Dock.Left);
         keyboard.Margin = new Thickness(0, 0, 12, 0);
         footer.Children.Add(keyboard);
+        if (scanPreview is not null)
+        {
+            var showScan = new CheckBox { Content = "顯示支票底圖", IsChecked = true, MinHeight = 40,
+                Margin = new Thickness(0, 0, 12, 0) };
+            AutomationProperties.SetHelpText(showScan, "底圖只顯示在畫面，列印只輸出套印內容。");
+            sheet.Source = scanPreview;
+            showScan.IsCheckedChanged += (_, _) => sheet.Source = showScan.IsChecked == true ? scanPreview : bitmap;
+            DockPanel.SetDock(showScan, Dock.Left);
+            footer.Children.Add(showScan);
+            shortcuts.Add("Alt+B", "顯示或隱藏支票底圖", () => showScan.IsChecked = showScan.IsChecked != true,
+                showScan, letter: 'B');
+        }
+        if (saveDefaults is not null)
+        {
+            AutomationProperties.SetName(save, "設為預設");
+            AutomationProperties.SetHelpText(save, "儲存目前的印表機、色彩、紙張種類、紙匣及直接列印設定。");
+            save.Click += (_, _) => SaveDefaults();
+            save.Margin = new Thickness(0, 0, 12, 0);
+            DockPanel.SetDock(save, Dock.Left);
+            footer.Children.Add(save);
+            shortcuts.Add("Alt+V", "儲存列印預設值", SaveDefaults, save, () => save.IsEnabled, letter: 'V');
+        }
         DockPanel.SetDock(scale, Dock.Right);
         footer.Children.Add(scale);
         footer.Children.Add(feedback);
@@ -163,7 +200,7 @@ internal sealed class PrintPreviewWindow : Window
                 twoToolbarRows = twoRows;
                 ArrangeToolbar();
             }
-            var wrapSettings = change.NewSize.Width < 800;
+            var wrapSettings = change.NewSize.Width < 900;
             if (twoSettingsRows != wrapSettings)
             {
                 twoSettingsRows = wrapSettings;
@@ -196,7 +233,7 @@ internal sealed class PrintPreviewWindow : Window
         shortcuts.Add("Ctrl+P", "列印", () => _ = Print(), print, () => print.IsEnabled, letter: 'P');
         shortcuts.Add("Escape", "關閉預覽", Close, close,
             () => !zoom.IsDropDownOpen && !printer.IsDropDownOpen && !color.IsDropDownOpen
-                && !media.IsDropDownOpen && !tray.IsDropDownOpen,
+                && !paperSize.IsDropDownOpen && !media.IsDropDownOpen && !tray.IsDropDownOpen,
             display: "Esc", letter: 'C');
         shortcuts.Add("Alt+I", "切換印表機", () =>
         {
@@ -205,6 +242,11 @@ internal sealed class PrintPreviewWindow : Window
         }, printer, () => printer.IsEnabled, letter: 'I');
         shortcuts.Add("Alt+D", "切換直接列印", () => direct.IsChecked = direct.IsChecked != true,
             direct, () => direct.IsEnabled, letter: 'D');
+        shortcuts.Add("Alt+O", "選擇紙張尺寸", () =>
+        {
+            paperSize.Focus();
+            paperSize.IsDropDownOpen = true;
+        }, paperSize, () => paperSize.IsEnabled, letter: 'O');
         SetPrinterTip();
         shortcuts.Add("Alt+T", "切換套印內容", () => details.IsChecked = details.IsChecked != true, details, letter: 'T');
         shortcuts.Add("Alt+Z", "開啟縮放選單", () =>
@@ -278,7 +320,9 @@ internal sealed class PrintPreviewWindow : Window
     private void SetPrinterTip()
     {
         KeyboardShortcuts.SetHint(printer, "Alt+I", SelectedPrinter, 'I');
-        direct.IsEnabled = !printing && SelectedPrinter is not null;
+        print.IsEnabled = canPrint && !printing && !loadingOptions;
+        direct.IsEnabled = !printing && !loadingOptions && SelectedPrinter is not null;
+        save.IsEnabled = !printing && optionsAvailable;
         if (SelectedPrinter is null) direct.IsChecked = false;
         SetPrintHint();
     }
@@ -301,7 +345,15 @@ internal sealed class PrintPreviewWindow : Window
             });
             SetChoices(control, [], "請先選擇印表機。");
         }
-        foreach (var (control, name) in new[] { (color, "色彩"), (media, "紙張種類"), (tray, "紙匣") })
+        paperSize.ItemTemplate = new FuncDataTemplate<PrinterPaper>((choice, _) =>
+        {
+            var label = new TextBlock { Text = choice?.Label, TextTrimming = TextTrimming.CharacterEllipsis };
+            if (choice is not null) ToolTip.SetTip(label, $"{choice.Label} · {choice.Width10 / 10d:0.#} × {choice.Height10 / 10d:0.#} mm");
+            return label;
+        });
+        SetPaperChoices([], "請先選擇印表機。");
+        paperSize.SelectionChanged += (_, _) => ResizePage();
+        foreach (var (control, name) in new[] { (paperSize, "紙張尺寸"), (color, "色彩"), (media, "紙張種類"), (tray, "紙匣") })
         {
             var label = new TextBlock { Text = name };
             control.Height = 44;
@@ -321,22 +373,33 @@ internal sealed class PrintPreviewWindow : Window
 
     private void ArrangePrintSettings()
     {
-        settingsGrid.ColumnDefinitions = new ColumnDefinitions(twoSettingsRows ? "2*,3*" : "144,216,218,Auto,*");
-        settingsGrid.RowDefinitions = new RowDefinitions(twoSettingsRows ? "Auto,Auto" : "Auto");
-        Grid.SetColumn(settingsGrid.Children[1], 1);
-        Grid.SetColumn(settingsGrid.Children[2], twoSettingsRows ? 0 : 2);
-        Grid.SetRow(settingsGrid.Children[2], twoSettingsRows ? 1 : 0);
-        Grid.SetColumn(direct, twoSettingsRows ? 1 : 3);
-        Grid.SetRow(direct, twoSettingsRows ? 1 : 0);
+        settingsGrid.ColumnDefinitions = new ColumnDefinitions(twoSettingsRows ? "*,*" : "1.2*,.7*,*,*,Auto");
+        settingsGrid.RowDefinitions = new RowDefinitions(twoSettingsRows ? "Auto,Auto,Auto" : "Auto");
+        for (var index = 0; index < settingsGrid.Children.Count; index++)
+        {
+            Grid.SetColumn(settingsGrid.Children[index], twoSettingsRows ? index % 2 : index);
+            Grid.SetRow(settingsGrid.Children[index], twoSettingsRows ? index / 2 : 0);
+        }
     }
 
     private async Task ReadPrinterOptions()
     {
         var request = ++optionsRequest;
-        var status = SelectedPrinter is null ? "請先選擇印表機。" : "正在讀取印表機的紙張設定…";
+        var name = SelectedPrinter;
+        var settings = defaults?.Printer == name ? defaults?.Settings : null;
+        loadingOptions = name is not null;
+        optionsAvailable = false;
+        if (defaults is not null)
+        {
+            direct.IsChecked = false;
+            color.SelectedIndex = settings?.Color switch { "mono" => 1, "color" => 2, _ => 0 };
+        }
+        SetPrinterTip();
+        var status = name is null ? "請先選擇印表機。" : "正在讀取印表機的紙張設定…";
         SetChoices(media, [], status);
         SetChoices(tray, [], status);
-        if (SelectedPrinter is not { } name) return;
+        SetPaperChoices([], status);
+        if (name is null) return;
         try
         {
             var options = await readPrinterOptions(name);
@@ -345,6 +408,18 @@ internal sealed class PrintPreviewWindow : Window
                 options.Media.Length == 0 ? "這台印表機未提供可切換的紙張種類。" : "選項由目前的印表機提供。");
             SetChoices(tray, options.Trays,
                 options.Trays.Length == 0 ? "這台印表機未提供可切換的紙匣。" : "選擇要從哪個紙匣進紙。");
+            var papers = options.Papers ?? [];
+            SetPaperChoices(papers, papers.Length == 0 ? "這台印表機未提供其他紙張尺寸。"
+                : "切換這次使用的紙張。套印欄位維持原尺寸，超出紙張的內容會裁切。");
+            optionsAvailable = true;
+            if (settings is not null)
+            {
+                var mediaAvailable = SelectChoice(media, settings.Media);
+                var trayAvailable = SelectChoice(tray, settings.Tray);
+                direct.IsChecked = settings.Direct && mediaAvailable && trayAvailable;
+                if (!mediaAvailable || !trayAvailable)
+                    feedback.Text = "先前儲存的紙匣或紙張種類已無法使用，請重新選擇。";
+            }
         }
         catch (Exception error)
         {
@@ -352,6 +427,50 @@ internal sealed class PrintPreviewWindow : Window
             var failure = $"無法讀取印表機的紙張設定。{error.Message}";
             SetChoices(media, [], failure);
             SetChoices(tray, [], failure);
+            SetPaperChoices([], failure);
+        }
+        finally
+        {
+            if (request == optionsRequest)
+            {
+                loadingOptions = false;
+                SetPrinterTip();
+            }
+        }
+    }
+
+    private static bool SelectChoice(ComboBox control, string? key)
+    {
+        if (string.IsNullOrEmpty(key)) return true;
+        foreach (var item in control.Items)
+        {
+            if (item is not PrinterChoice choice || choice.Key != key) continue;
+            control.SelectedItem = choice;
+            return true;
+        }
+        return false;
+    }
+
+    private PrintSettings CurrentSettings() => new(direct.IsChecked == true,
+        color.SelectedIndex switch { 1 => "mono", 2 => "color", _ => "" },
+        (media.SelectedItem as PrinterChoice)?.Key ?? "", (tray.SelectedItem as PrinterChoice)?.Key ?? "",
+        (paperSize.SelectedItem as PrinterPaper)?.Key ?? "");
+
+    private void SaveDefaults()
+    {
+        if (!save.IsEnabled || saveDefaults is null || SelectedPrinter is not { } name) return;
+        var preferences = new PrintPreferences(name, CurrentSettings() with { Paper = "" });
+        try
+        {
+            saveDefaults(preferences);
+            defaults = preferences;
+            feedback.Classes.Set("error", false);
+            feedback.Text = "已儲存列印預設值。";
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+        {
+            feedback.Classes.Set("error", true);
+            feedback.Text = $"無法儲存列印預設值。{error.Message}";
         }
     }
 
@@ -363,6 +482,16 @@ internal sealed class PrintPreviewWindow : Window
         control.IsEnabled = !printing && choices.Length > 0;
         AutomationProperties.SetHelpText(control, help);
         ToolTip.SetTip(control, help);
+    }
+
+    private void SetPaperChoices(PrinterPaper[] choices, string help)
+    {
+        PrinterPaper[] items = [new("", "依版型尺寸", page.Width10, page.Height10), .. choices];
+        paperSize.ItemsSource = items;
+        paperSize.SelectedIndex = 0;
+        paperSize.IsEnabled = !printing && choices.Length > 0;
+        AutomationProperties.SetHelpText(paperSize, help);
+        ToolTip.SetTip(paperSize, help);
     }
 
     private Control CreateToolbar()
@@ -492,25 +621,36 @@ internal sealed class PrintPreviewWindow : Window
     {
         const double pointsToDips = 96d / 72;
         var index = Math.Max(0, zoom.SelectedIndex);
-        var width = page.Width * pointsToDips;
-        var height = page.Height * pointsToDips;
+        var reportWidth = page.Width * pointsToDips;
+        var reportHeight = page.Height * pointsToDips;
+        var width = reportWidth;
+        var height = reportHeight;
+        if (paperSize.SelectedItem is PrinterPaper { Key.Length: > 0 } stock)
+        {
+            var width10 = page.Landscape ? stock.Height10 : stock.Width10;
+            var height10 = page.Landscape ? stock.Width10 : stock.Height10;
+            width = reportWidth * width10 / page.Width10;
+            height = reportHeight * height10 / page.Height10;
+        }
         if (index == 0 && (viewport.Bounds.Width <= 0 || viewport.Bounds.Height <= 0)) return;
         zoomFactor = index == 0
             ? Math.Clamp(Math.Min((viewport.Bounds.Width - 49) / width, (viewport.Bounds.Height - 49) / height), .1, 1)
             : ZoomFactors[index];
-        sheet.Width = width * zoomFactor;
-        sheet.Height = height * zoomFactor;
+        outputSheet.Width = width * zoomFactor;
+        outputSheet.Height = height * zoomFactor;
+        sheet.Width = reportWidth * zoomFactor;
+        sheet.Height = reportHeight * zoomFactor;
         scale.Text = $"縮放 {zoomFactor:P0}";
     }
 
     private async Task Print()
     {
         if (printing || !print.IsEnabled) return;
-        var settings = new PrintSettings(direct.IsChecked == true,
-            color.SelectedIndex switch { 1 => "mono", 2 => "color", _ => "" },
-            (media.SelectedItem as PrinterChoice)?.Key ?? "", (tray.SelectedItem as PrinterChoice)?.Key ?? "");
+        var settings = CurrentSettings();
         printing = true;
-        print.IsEnabled = close.IsEnabled = printer.IsEnabled = direct.IsEnabled = color.IsEnabled = media.IsEnabled = tray.IsEnabled = false;
+        save.IsEnabled = false;
+        print.IsEnabled = close.IsEnabled = printer.IsEnabled = direct.IsEnabled = color.IsEnabled = false;
+        paperSize.IsEnabled = media.IsEnabled = tray.IsEnabled = false;
         feedback.Text = settings.Direct ? "正在送出列印…" : "正在開啟列印設定…";
         feedback.Classes.Set("error", false);
         try
@@ -535,7 +675,8 @@ internal sealed class PrintPreviewWindow : Window
         finally
         {
             printing = false;
-            print.IsEnabled = close.IsEnabled = color.IsEnabled = true;
+            close.IsEnabled = color.IsEnabled = true;
+            paperSize.IsEnabled = paperSize.ItemCount > 1;
             media.IsEnabled = media.ItemCount > 1;
             tray.IsEnabled = tray.ItemCount > 1;
             printer.IsEnabled = printers.Count != 0;
