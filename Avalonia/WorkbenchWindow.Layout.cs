@@ -35,7 +35,15 @@ internal sealed partial class WorkbenchWindow
     private readonly ProgressBar downloadBar = new() { Minimum = 0, Maximum = 100, Height = 7 };
     private readonly TextBlock downloadPercent = new() { Classes = { "secondary" } };
     private Button openRecord = null!;
+    private Button deleteRecord = null!;
+    private Button previousPage = null!;
+    private Button nextPage = null!;
+    private Control historyPagination = null!;
+    private Control editorCommands = null!;
+    private readonly TextBlock pageNumber = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly List<MenuItem> activeTemplateActions = new();
     private MenuItem deleteTemplate = null!;
+    private MenuItem copyTemplate = null!;
     private Button errorDetails = null!;
     private string? diagnostic;
 
@@ -43,7 +51,6 @@ internal sealed partial class WorkbenchWindow
     {
         toolbar.BorderThickness = new Thickness(0, 0, 0, 1);
         toolbar.Child = CreateToolbar();
-        DockPanel.SetDock(toolbar, Dock.Top);
         shell.Children.Add(toolbar);
 
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
@@ -68,19 +75,19 @@ internal sealed partial class WorkbenchWindow
         compactNavigation.Child = tabs;
         editorTab.IsCheckedChanged += (_, _) => ArrangeWorkspace(Bounds.Width);
         archiveTab.IsCheckedChanged += (_, _) => ArrangeWorkspace(Bounds.Width);
-        DockPanel.SetDock(compactNavigation, Dock.Top);
+        Grid.SetRow(compactNavigation, 1);
         shell.Children.Add(compactNavigation);
-
-        var footer = CreateStatusBar();
-        DockPanel.SetDock(footer, Dock.Bottom);
-        shell.Children.Add(footer);
 
         editorPane.Child = CreateEditor();
         archivePane.Child = CreateArchive();
         workspace.Children.Add(editorPane);
         workspace.Children.Add(paneDivider);
         workspace.Children.Add(archivePane);
+        Grid.SetRow(workspace, 2);
         shell.Children.Add(workspace);
+        var footer = CreateStatusBar();
+        Grid.SetRow(footer, 3);
+        shell.Children.Add(footer);
         Content = shell;
 
         SizeChanged += (_, e) => ArrangeWorkspace(e.NewSize.Width);
@@ -97,27 +104,30 @@ internal sealed partial class WorkbenchWindow
         {
             templates.Focus();
             templates.IsDropDownOpen = true;
-        }, templates, letter: 'B');
+        }, templates, () => templates.IsEnabled, letter: 'B');
 
         var templateMenu = new MenuFlyout();
-        templateMenu.Items.Add(MenuAction("編輯套印位置…", "Ctrl+Shift+E", 'L', Design, flyout: templateMenu,
-            help: "開啟設計器，可移動欄位或修改版型紙張。"));
-        templateMenu.Items.Add(MenuGroup("掃描底圖",
-            MenuAction("儲存支票底圖…", "Ctrl+Shift+G", 'G', SetChequeScan, flyout: templateMenu,
-                help: "把掃描圖存到這個版型，供設計和列印預覽對位。"),
-            MenuAction("用 A4 底圖置中…", "Ctrl+Shift+J", 'J', DesignWithScan, flyout: templateMenu,
-                help: "把支票對齊 A4 中線，底圖只在本次設計顯示。")));
-        templateMenu.Items.Add(MenuAction("設為預設版型", "Ctrl+Shift+K", 'K', SetDefaultTemplate,
-            () => !IsArchivedLayout, flyout: templateMenu, help: "下次開啟程式時選用這個版型。"));
+        var design = MenuAction("編輯套印位置…", "Ctrl+Shift+E", 'L', Design,
+            () => CanManageTemplate, flyout: templateMenu, help: "開啟設計器，可移動欄位或修改版型紙張。");
+        var attachScan = MenuAction("儲存支票底圖…", "Ctrl+Shift+G", 'G', SetChequeScan,
+            () => CanManageTemplate, flyout: templateMenu, help: "把掃描圖存到這個版型，供設計和列印預覽對位。");
+        var alignScan = MenuAction("用 A4 底圖置中…", "Ctrl+Shift+J", 'J', DesignWithScan,
+            () => CanManageTemplate, flyout: templateMenu, help: "把支票對齊 A4 中線，底圖只在本次設計顯示。");
+        var setDefault = MenuAction("設為預設版型", "Ctrl+Shift+K", 'K', SetDefaultTemplate,
+            () => CanManageTemplate, flyout: templateMenu, help: "下次開啟程式時選用這個版型。");
+        activeTemplateActions.AddRange([design, attachScan, alignScan, setDefault]);
+        templateMenu.Items.Add(design);
+        templateMenu.Items.Add(MenuGroup("掃描底圖", attachScan, alignScan));
+        templateMenu.Items.Add(setDefault);
 
         deleteTemplate = MenuAction("移除目前版型…", "Ctrl+Shift+Delete", 'V', DeleteTemplate,
-            () => CanDeleteTemplate, flyout: templateMenu, help: "從選單移除，舊支票紀錄仍可補印。");
+            () => CanManageTemplate, flyout: templateMenu, help: "從選單移除，舊支票紀錄仍可補印。");
         deleteTemplate.IsEnabled = false;
         templateMenu.Items.Add(new Separator());
+        copyTemplate = MenuAction("複製目前版型…", "Ctrl+Shift+D", 'C', Copy, () => entryAvailable, flyout: templateMenu);
         templateMenu.Items.Add(MenuGroup("版型檔案",
             MenuAction("匯入版型…", "Ctrl+I", 'I', Import, flyout: templateMenu),
-            MenuAction("複製目前版型…", "Ctrl+Shift+D", 'C', Copy, flyout: templateMenu),
-            new Separator(), deleteTemplate));
+            copyTemplate, new Separator(), deleteTemplate));
         var manage = FlyoutCommand("管理版型", "Alt+M", 'M', templateMenu);
 
         var helpMenu = new MenuFlyout();
@@ -132,7 +142,6 @@ internal sealed partial class WorkbenchWindow
 
         var toolbar = new DockPanel { LastChildFill = false };
         DockPanel.SetDock(help, Dock.Right);
-        toolbar.Children.Add(help);
         toolbar.Children.Add(new TextBlock
         {
             Text = "銀行版型",
@@ -143,14 +152,14 @@ internal sealed partial class WorkbenchWindow
         toolbar.Children.Add(templates);
         manage.Margin = new Thickness(8, 0, 0, 0);
         toolbar.Children.Add(manage);
+        toolbar.Children.Add(help);
         return toolbar;
     }
 
     private Control CreateEditor()
     {
-        var editor = new DockPanel();
+        var editor = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         editTitle.Classes.Add("editor-title");
-        DockPanel.SetDock(editTitle, Dock.Top);
         editor.Children.Add(editTitle);
 
         var actions = new WrapPanel
@@ -158,10 +167,10 @@ internal sealed partial class WorkbenchWindow
             Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        actions.Children.Add(Command("新增支票", "＋", "Ctrl+N", 'N', New));
-        actions.Children.Add(Command("儲存紀錄", "✓", "Ctrl+S", 'S', Save));
-        var direct = Command("直接列印", null, "Ctrl+Shift+P", 'D', DirectPrint);
-        var preview = Command("預覽與列印", "⎙", "Ctrl+P", 'P', ShowPrintPreview, showKey: true);
+        actions.Children.Add(Command("新增支票", "＋", "Ctrl+N", 'N', New, () => entryAvailable));
+        actions.Children.Add(Command("儲存紀錄", "✓", "Ctrl+S", 'S', Save, () => entryAvailable));
+        var direct = Command("直接列印", null, "Ctrl+Shift+P", 'D', DirectPrint, () => entryAvailable);
+        var preview = Command("預覽與列印", "⎙", "Ctrl+P", 'P', ShowPrintPreview, () => entryAvailable, showKey: true);
         preview.Classes.Add("primary");
         actions.Children.Add(new StackPanel
         {
@@ -173,26 +182,33 @@ internal sealed partial class WorkbenchWindow
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = actions
         };
-        DockPanel.SetDock(editorFooter, Dock.Bottom);
-        editor.Children.Add(editorFooter);
         fields.Margin = new Thickness(24, 0, 24, 16);
         fields.Classes.Add("form-fields");
-        editor.Children.Add(new ScrollViewer
+        var form = new ScrollViewer
         {
             Content = fields,
             HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
-        });
+        };
+        Grid.SetRow(form, 1);
+        editor.Children.Add(form);
+        Grid.SetRow(editorFooter, 2);
+        editorCommands = editorFooter;
+        editorCommands.IsEnabled = false;
+        editor.Children.Add(editorFooter);
         return editor;
     }
 
     private Control CreateArchive()
     {
-        var archive = new DockPanel { Margin = new Thickness(20, 20, 20, 12) };
+        var archive = new Grid
+        {
+            Margin = new Thickness(20, 20, 20, 12),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto")
+        };
         var titleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(recordCount, Dock.Right);
         titleRow.Children.Add(recordCount);
         titleRow.Children.Add(Heading("支票紀錄", 24));
-        DockPanel.SetDock(titleRow, Dock.Top);
         archive.Children.Add(titleRow);
 
         search.MinHeight = 44;
@@ -200,28 +216,24 @@ internal sealed partial class WorkbenchWindow
         search.PlaceholderText = "輸入抬頭、備註、日期或銀行版型";
         AutomationProperties.SetName(search, "搜尋支票紀錄");
         shortcuts.Add("Ctrl+F", "跳到搜尋欄", FocusSearch, search, letter: 'F');
-        var searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+        var searchBar = new Grid
+        {
+            Margin = new Thickness(0, 0, 0, 14), ColumnDefinitions = new ColumnDefinitions("*,Auto")
+        };
         var searchButton = Command("搜尋", "⌕", "Ctrl+Shift+F", 'Q', Find);
         searchButton.Margin = new Thickness(8, 0, 0, 0);
-        DockPanel.SetDock(searchButton, Dock.Right);
-        searchBar.Children.Add(searchButton);
+        Grid.SetColumn(searchButton, 1);
         searchBar.Children.Add(search);
-        DockPanel.SetDock(searchBar, Dock.Top);
+        searchBar.Children.Add(searchButton);
+        Grid.SetRow(searchBar, 1);
         archive.Children.Add(searchBar);
 
-        openRecord = Command("開啟這筆紀錄", "↗", "Ctrl+O", 'O', Open, () => history.SelectedItem is Cheque);
-        openRecord.IsEnabled = false;
-        openRecord.HorizontalAlignment = HorizontalAlignment.Right;
-        openRecord.Margin = new Thickness(0, 12, 0, 0);
-        history.SelectionChanged += (_, _) => openRecord.IsEnabled = history.SelectedItem is Cheque;
-        DockPanel.SetDock(openRecord, Dock.Bottom);
-        archive.Children.Add(openRecord);
-
         var headings = HistoryRow(true, "編號", "銀行版型", "支票日期", "支票抬頭", "金額");
-        DockPanel.SetDock(headings, Dock.Top);
+        Grid.SetRow(headings, 2);
         archive.Children.Add(headings);
 
         history.Classes.Add("ledger");
+        KeyboardNavigation.SetTabNavigation(history, KeyboardNavigationMode.Once);
         history.ItemTemplate = new FuncDataTemplate<Cheque>((entry, _) => entry is null ? null :
             HistoryRow(false, $"#{entry.Id}", DisplayName(entry.TemplateId), entry.ChequeDate,
                 entry.Payee, entry.Amount == 0 ? "" : entry.Amount.ToString("N0")));
@@ -240,30 +252,60 @@ internal sealed partial class WorkbenchWindow
         var listArea = new Grid();
         listArea.Children.Add(history);
         listArea.Children.Add(emptyArchive);
+        Grid.SetRow(listArea, 3);
         archive.Children.Add(listArea);
+
+        previousPage = Command("上一頁", null, "Alt+PageUp", 'T', () => ChangeHistoryPage(-1),
+            () => archivePane.IsVisible && previousPage.IsEffectivelyVisible && previousPage.IsEnabled);
+        nextPage = Command("下一頁", null, "Alt+PageDown", 'Z', () => ChangeHistoryPage(1),
+            () => archivePane.IsVisible && nextPage.IsEffectivelyVisible && nextPage.IsEnabled);
+        AutomationProperties.SetLiveSetting(pageNumber, AutomationLiveSetting.Polite);
+        historyPagination = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 8, 0, 0), Spacing = 10, IsVisible = false,
+            Children = { previousPage, pageNumber, nextPage }
+        };
+        Grid.SetRow(historyPagination, 4);
+        archive.Children.Add(historyPagination);
+
+        deleteRecord = Command("刪除紀錄…", null, "Alt+Delete", 'X', DeleteRecord,
+            () => archivePane.IsVisible && history.SelectedItem is Cheque);
+        openRecord = Command("開啟這筆紀錄", "↗", "Ctrl+O", 'O', Open, () => history.SelectedItem is Cheque);
+        openRecord.HorizontalAlignment = HorizontalAlignment.Right;
+        var recordActions = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(0, 8, 0, 0),
+            Children = { deleteRecord, openRecord }
+        };
+        Grid.SetColumn(openRecord, 2);
+        Grid.SetRow(recordActions, 5);
+        archive.Children.Add(recordActions);
+        history.SelectionChanged += (_, _) => UpdateRecordActions();
+        UpdateRecordActions();
         return archive;
     }
 
     private Control CreateStatusBar()
     {
-        var bar = new DockPanel();
+        var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto") };
         var keyboard = shortcuts.CreateKeyboardButton();
-        DockPanel.SetDock(keyboard, Dock.Right);
-        bar.Children.Add(keyboard);
         errorDetails = Command("錯誤詳細資料", null, "Alt+E", 'E', ShowErrorDetails, () => diagnostic is not null);
         errorDetails.IsVisible = false;
         errorDetails.Margin = new Thickness(8, 0, 0, 0);
-        DockPanel.SetDock(errorDetails, Dock.Right);
-        bar.Children.Add(errorDetails);
+        Grid.SetColumn(unsaved, 1);
+        Grid.SetColumn(errorDetails, 2);
+        Grid.SetColumn(keyboard, 3);
         unsaved.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(unsaved, Dock.Right);
-        bar.Children.Add(unsaved);
         status.Classes.Add("secondary");
         status.VerticalAlignment = VerticalAlignment.Center;
         status.Margin = new Thickness(0, 0, 12, 0);
         status.Text = "正在讀取銀行版型…";
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         bar.Children.Add(status);
+        bar.Children.Add(unsaved);
+        bar.Children.Add(errorDetails);
+        bar.Children.Add(keyboard);
         AutomationProperties.SetName(downloadBar, "更新下載進度");
         downloadProgress.Children.Add(downloadBar);
         downloadProgress.Children.Add(downloadPercent);
@@ -331,12 +373,23 @@ internal sealed partial class WorkbenchWindow
         Height = Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 52, MinHeight, Height);
     }
 
-    private void UpdateArchive(IReadOnlyList<Cheque> records, bool filtered)
+    private void UpdateRecordActions() =>
+        deleteRecord.IsEnabled = openRecord.IsEnabled = history.SelectedItem is Cheque;
+
+    private void UpdateArchive(IReadOnlyList<Cheque> records, int count)
     {
         history.ItemsSource = records;
-        openRecord.IsEnabled = history.SelectedItem is Cheque;
-        recordCount.Text = $"共 {records.Count} 筆";
-        emptyArchive.IsVisible = records.Count == 0;
+        history.IsVisible = count > 0;
+        if (records.Count > 0) history.ScrollIntoView(0);
+        UpdateRecordActions();
+        recordCount.Text = $"共 {count} 筆";
+        var pages = count == 0 ? 1 : (count - 1) / HistoryPageSize + 1;
+        historyPagination.IsVisible = pages > 1;
+        pageNumber.Text = $"第 {historyPage + 1}／{pages} 頁";
+        previousPage.IsEnabled = historyPage > 0;
+        nextPage.IsEnabled = historyPage + 1 < pages;
+        emptyArchive.IsVisible = count == 0;
+        var filtered = historyFilter.Length > 0;
         emptyTitle.Text = filtered ? "找不到符合的紀錄" : "尚無支票紀錄";
         emptyHint.Text = filtered ? "試試其他抬頭、備註、日期或版型名稱。" : "儲存後，支票會出現在這裡。";
     }

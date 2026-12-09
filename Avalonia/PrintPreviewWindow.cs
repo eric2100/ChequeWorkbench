@@ -42,6 +42,7 @@ internal sealed class PrintPreviewWindow : Window
     private readonly ComboBox media = new() { MaxDropDownHeight = 360 };
     private readonly ComboBox tray = new() { MaxDropDownHeight = 360 };
     private readonly CheckBox direct = new() { Content = "直接列印", MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly CheckBox autoClose = new() { Content = "列印後自動關閉", IsChecked = true, MinHeight = 44 };
     private readonly TextBlock feedback = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock paperDimensions = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock scale = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
@@ -73,6 +74,7 @@ internal sealed class PrintPreviewWindow : Window
     private static readonly double[] ZoomFactors = [0, .25, .5, .75, 1, 1.25, 1.5, 2];
 
     public string? SelectedPrinter => printer.SelectedItem as string;
+    public bool HasSubmittedPrint { get; private set; }
 
     public PrintPreviewWindow(string bank, PreviewPage page, Bitmap bitmap, PrinterCatalog? catalog,
         string? selectedPrinter, Func<IntPtr, string?, PrintSettings, Task<PrintResult>> printPage,
@@ -245,6 +247,8 @@ internal sealed class PrintPreviewWindow : Window
         }, printer, () => printer.IsEnabled, letter: 'I');
         shortcuts.Add("Alt+D", "切換直接列印", () => direct.IsChecked = direct.IsChecked != true,
             direct, () => direct.IsEnabled, letter: 'D');
+        shortcuts.Add("Alt+W", "列印後自動關閉", () => autoClose.IsChecked = autoClose.IsChecked != true,
+            autoClose, () => autoClose.IsEnabled, letter: 'W');
         shortcuts.Add("Alt+O", "選擇紙張尺寸", () =>
         {
             paperSize.Focus();
@@ -366,15 +370,18 @@ internal sealed class PrintPreviewWindow : Window
             settingsGrid.Children.Add(new StackPanel { Spacing = 4, Children = { label, control } });
         }
         AutomationProperties.SetName(direct, "直接列印");
-        direct.VerticalAlignment = VerticalAlignment.Bottom;
+        AutomationProperties.SetName(autoClose, "列印後自動關閉");
+        AutomationProperties.SetHelpText(autoClose, "成功送出列印後，關閉這個預覽視窗。");
+        direct.VerticalAlignment = autoClose.VerticalAlignment = VerticalAlignment.Bottom;
         settingsGrid.Children.Add(direct);
+        settingsGrid.Children.Add(autoClose);
         ArrangePrintSettings();
         return new Border { Classes = { "paper" }, Padding = new Thickness(24, 12, 24, 0), Child = settingsGrid };
     }
 
     private void ArrangePrintSettings()
     {
-        settingsGrid.ColumnDefinitions = new ColumnDefinitions(twoSettingsRows ? "*,*" : "1.2*,.7*,*,*,Auto");
+        settingsGrid.ColumnDefinitions = new ColumnDefinitions(twoSettingsRows ? "*,*" : "1.2*,.7*,*,*,Auto,Auto");
         settingsGrid.RowDefinitions = new RowDefinitions(twoSettingsRows ? "Auto,Auto,Auto" : "Auto");
         for (var index = 0; index < settingsGrid.Children.Count; index++)
         {
@@ -679,15 +686,18 @@ internal sealed class PrintPreviewWindow : Window
     {
         if (printing || !print.IsEnabled) return;
         var settings = CurrentSettings();
+        var closeAfterPrint = false;
         printing = true;
         save.IsEnabled = false;
-        print.IsEnabled = close.IsEnabled = printer.IsEnabled = direct.IsEnabled = color.IsEnabled = false;
+        print.IsEnabled = close.IsEnabled = printer.IsEnabled = direct.IsEnabled = autoClose.IsEnabled = color.IsEnabled = false;
         paperSize.IsEnabled = media.IsEnabled = tray.IsEnabled = false;
         feedback.Text = settings.Direct ? "正在送出列印…" : "正在開啟列印設定…";
         feedback.Classes.Set("error", false);
         try
         {
             var result = await printPage(TryGetPlatformHandle()?.Handle ?? IntPtr.Zero, SelectedPrinter, settings);
+            HasSubmittedPrint |= result.Printed;
+            closeAfterPrint = result.Printed && autoClose.IsChecked == true;
             if (result.Printed && result.Printer is { Length: > 0 } actualPrinter)
             {
                 if (!printers.Contains(actualPrinter))
@@ -707,13 +717,14 @@ internal sealed class PrintPreviewWindow : Window
         finally
         {
             printing = false;
-            close.IsEnabled = color.IsEnabled = true;
+            close.IsEnabled = autoClose.IsEnabled = color.IsEnabled = true;
             paperSize.IsEnabled = paperSize.ItemCount > 1;
             media.IsEnabled = media.ItemCount > 1;
             tray.IsEnabled = tray.ItemCount > 1;
             printer.IsEnabled = printers.Count != 0;
             SetPrinterTip();
-            print.Focus();
+            if (!closeAfterPrint) print.Focus();
         }
+        if (closeAfterPrint) Close();
     }
 }

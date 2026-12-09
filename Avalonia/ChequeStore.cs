@@ -168,20 +168,60 @@ internal sealed class ChequeStore
         return cheque with { Id = id };
     }
 
-    public List<Cheque> Search(string filter)
+    public bool Delete(long id)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM cheques WHERE id=$id";
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteNonQuery() == 1;
+    }
+
+    public List<Cheque> Search(string filter)
+    {
+        using var connection = Open();
+        using var command = SearchCommand(connection, filter);
+        command.CommandText = $"SELECT {LegacyColumns},template_id,extra_json FROM cheques {SearchFilter} ORDER BY id DESC";
+        return ReadMatches(command);
+    }
+
+    public (List<Cheque> Records, int Count, int Page) SearchPage(string filter, int page, int pageSize)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var command = SearchCommand(connection, filter);
+        command.Transaction = transaction;
+        command.CommandText = $"SELECT count(*) FROM cheques {SearchFilter}";
+        var count = checked((int)(long)command.ExecuteScalar()!);
+        page = Math.Clamp(page, 0, Math.Max(0, count - 1) / pageSize);
         command.CommandText = $"""
-            SELECT {LegacyColumns},template_id,extra_json FROM cheques
-            WHERE $filter='' OR instr(payee,$filter)>0 OR instr(stub_payee,$filter)>0
-                OR instr(memo,$filter)>0 OR instr(cheque_date,$filter)>0 OR instr(stub_date,$filter)>0
-                OR instr(coalesce(nullif(template_id,''),$default),$filter)>0
-                OR instr(extra_json,$filter)>0
-            ORDER BY id DESC
+            SELECT {LegacyColumns},template_id,extra_json FROM cheques {SearchFilter}
+            ORDER BY id DESC LIMIT $limit OFFSET $offset
             """;
+        command.Parameters.AddWithValue("$limit", pageSize);
+        command.Parameters.AddWithValue("$offset", page * pageSize);
+        var records = ReadMatches(command);
+        transaction.Commit();
+        return (records, count, page);
+    }
+
+    private const string SearchFilter = """
+        WHERE $filter='' OR instr(payee,$filter)>0 OR instr(stub_payee,$filter)>0
+            OR instr(memo,$filter)>0 OR instr(cheque_date,$filter)>0 OR instr(stub_date,$filter)>0
+            OR instr(coalesce(nullif(template_id,''),$default),$filter)>0
+            OR instr(extra_json,$filter)>0
+        """;
+
+    private static SqliteCommand SearchCommand(SqliteConnection connection, string filter)
+    {
+        var command = connection.CreateCommand();
         command.Parameters.AddWithValue("$filter", filter.Trim());
         command.Parameters.AddWithValue("$default", DefaultTemplate);
+        return command;
+    }
+
+    private static List<Cheque> ReadMatches(SqliteCommand command)
+    {
         using var reader = command.ExecuteReader();
         var results = new List<Cheque>();
         while (reader.Read())

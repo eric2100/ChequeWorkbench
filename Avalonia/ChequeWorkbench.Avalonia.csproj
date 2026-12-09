@@ -8,7 +8,7 @@
     <AssemblyTitle>Checkbook</AssemblyTitle>
     <Product>Checkbook</Product>
     <Description>印支票</Description>
-    <Version>1.3.19</Version>
+    <Version>1.3.20</Version>
     <AssemblyName Condition="'$(RuntimeIdentifier)' == 'win-x64'">checkbook</AssemblyName>
   </PropertyGroup>
 

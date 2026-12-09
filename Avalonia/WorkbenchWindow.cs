@@ -24,11 +24,16 @@ internal sealed partial class WorkbenchWindow : Window
     private string Library => Path.Combine(folder, "templates");
     private string ArchivedLibrary => Path.Combine(Library, PortableData.ArchivedTemplates);
     private string Coop => Path.Combine(folder, "cheque.lrf");
+    private string ArchivedCoop => Path.Combine(ArchivedLibrary, ChequeStore.DefaultTemplate + ".lrf");
     private ChequeStore store = null!;
     private Cheque current = new();
     private string layout = "";
     private bool IsArchivedLayout => Path.GetDirectoryName(layout) == ArchivedLibrary;
-    private bool CanDeleteTemplate => current.TemplateId.Length != 0 && layout.Length != 0 && !IsArchivedLayout;
+    private bool entryAvailable;
+    private bool CanManageTemplate => entryAvailable && !IsArchivedLayout;
+    private const int HistoryPageSize = 20;
+    private int historyPage;
+    private string historyFilter = "";
     private readonly Dictionary<ReportField, (Control Control, string Original)> inputs = new();
     private readonly ComboBox templates = new();
     private readonly StackPanel fields = new();
@@ -36,7 +41,7 @@ internal sealed partial class WorkbenchWindow : Window
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox search = new();
     private readonly ListBox history = new();
-    private readonly DockPanel shell = new();
+    private readonly Grid shell = new() { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
     private readonly KeyboardShortcuts shortcuts;
     private const string AmountShortcut = "Ctrl+R";
     private const string WholeShortcut = "Alt+W";
@@ -78,7 +83,12 @@ internal sealed partial class WorkbenchWindow : Window
             if (e.Source is Visual source && global::Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<ListBoxItem>(source) is not null)
                 await Run(Open);
         };
-        history.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Run(Open); };
+        history.KeyDown += async (_, e) =>
+        {
+            if (history.SelectedItem is not Cheque || e.Key is not (Key.Enter or Key.Delete)) return;
+            e.Handled = true;
+            await Run(e.Key == Key.Enter ? Open : DeleteRecord);
+        };
         Closing += async (_, e) =>
         {
             if (closing) return;
@@ -146,7 +156,7 @@ internal sealed partial class WorkbenchWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { archiveError = ex; }
         ListTemplates();
         try { await SelectStartupTemplate(); }
-        catch (Exception ex) when (File.Exists(Coop))
+        catch (Exception ex) when (File.Exists(Coop) && !File.Exists(ArchivedCoop))
         {
             ShowEntry(new Cheque(), "", await ReportClient.Inputs(""));
             RefreshHistory();
@@ -162,25 +172,35 @@ internal sealed partial class WorkbenchWindow : Window
 
     private async Task SelectStartupTemplate()
     {
-        var saved = PortableData.ReadDefaultTemplate(folder);
-        if (saved.Length != 0 && saved != ChequeStore.DefaultTemplate && templates.Items.Contains(saved))
+        var saved = DisplayName(PortableData.ReadDefaultTemplate(folder));
+        var names = templates.Items.OfType<string>().OrderByDescending(name => name == saved);
+        foreach (var name in names)
         {
             try
             {
-                await Select(new Cheque { TemplateId = saved });
+                await Select(new Cheque { TemplateId = TemplateId(name) });
                 return;
             }
             catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
-                Trace.TraceWarning("Could not open saved default template {0}: {1}", saved, error.Message);
+                Trace.TraceWarning("Could not open template {0}: {1}", name, error.Message);
+                if (name == ChequeStore.DefaultTemplate && File.Exists(Coop))
+                {
+                    ShowEntry(new Cheque(), "", await ReportClient.Inputs(""));
+                    Status("打不開合作金庫的自訂版型，已暫時改用內建版型。", true, error.Message);
+                    return;
+                }
             }
         }
-        await Select(new Cheque());
+
+        ShowEntry(new Cheque(), "", [], available: false);
     }
+
+    private static string TemplateId(string name) => name == ChequeStore.DefaultTemplate ? "" : name;
 
     private Task SetDefaultTemplate()
     {
-        if (IsArchivedLayout) throw new InvalidOperationException("請先選擇銀行版型清單中的版型。");
+        if (!CanManageTemplate) throw new InvalidOperationException("請先選擇銀行版型清單中的版型。");
         PortableData.SaveDefaultTemplate(folder, current.TemplateId);
         Status($"下次開啟程式會先選用「{DisplayName(current.TemplateId)}」。");
         return Task.CompletedTask;
@@ -218,11 +238,14 @@ internal sealed partial class WorkbenchWindow : Window
         loading = true;
         try
         {
-            templates.ItemsSource = new[] { ChequeStore.DefaultTemplate }.Concat(
-                Directory.EnumerateFiles(Library, "*.lrf")
-                    .Select(file => Path.GetFileNameWithoutExtension(file))
-                    .Where(name => !name.Equals(ChequeStore.DefaultTemplate, StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(name => name, StringComparer.CurrentCulture)).ToArray();
+            var names = Directory.EnumerateFiles(Library, "*.lrf")
+                .Select(file => Path.GetFileNameWithoutExtension(file))
+                .Where(name => !name.Equals(ChequeStore.DefaultTemplate, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(name => name, StringComparer.CurrentCulture);
+            templates.ItemsSource = File.Exists(ArchivedCoop)
+                ? names.ToArray()
+                : names.Prepend(ChequeStore.DefaultTemplate).ToArray();
+            templates.IsEnabled = templates.ItemCount > 0;
             UpdateTemplateSelection();
         }
         finally { loading = false; }
@@ -231,14 +254,18 @@ internal sealed partial class WorkbenchWindow : Window
     private void UpdateTemplateSelection()
     {
         var name = DisplayName(current.TemplateId);
-        templates.PlaceholderText = IsArchivedLayout ? $"{name}（已刪除）" : "";
-        templates.SelectedItem = IsArchivedLayout ? null : name;
-        deleteTemplate.IsEnabled = CanDeleteTemplate;
+        templates.PlaceholderText = IsArchivedLayout ? $"{name}（已刪除）"
+            : !entryAvailable ? (templates.ItemCount == 0 ? "沒有銀行版型" : "選擇銀行版型") : "";
+        templates.SelectedItem = CanManageTemplate ? name : null;
+        foreach (var action in activeTemplateActions) action.IsEnabled = CanManageTemplate;
+        copyTemplate.IsEnabled = entryAvailable;
+        deleteTemplate.IsEnabled = CanManageTemplate;
     }
 
     private string LayoutFor(string id)
     {
-        if (id.Length == 0) return File.Exists(Coop) ? Coop : "";
+        if (id.Length == 0)
+            return File.Exists(ArchivedCoop) ? ArchivedCoop : File.Exists(Coop) ? Coop : "";
         if (Path.GetFileName(id) != id || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidOperationException("紀錄中的版型名稱無效。");
         var path = Path.Combine(Library, id + ".lrf");
@@ -256,11 +283,11 @@ internal sealed partial class WorkbenchWindow : Window
 
     private async Task ChangeTemplate()
     {
-        if (templates.SelectedItem is not string name || name == DisplayName(current.TemplateId)) return;
+        if (templates.SelectedItem is not string name || (CanManageTemplate && name == DisplayName(current.TemplateId))) return;
         try
         {
             if (await CanDiscard())
-                await Select(new Cheque { TemplateId = name == ChequeStore.DefaultTemplate ? "" : name });
+                await Select(new Cheque { TemplateId = TemplateId(name) });
         }
         finally
         {
@@ -270,15 +297,17 @@ internal sealed partial class WorkbenchWindow : Window
         }
     }
 
-    private void ShowEntry(Cheque entry, string path, ReportField[] definitions)
+    private void ShowEntry(Cheque entry, string path, ReportField[] definitions, bool available = true)
     {
         loading = true;
         try
         {
             current = entry;
             layout = path;
+            entryAvailable = available;
+            editorCommands.IsEnabled = available;
             UpdateTemplateSelection();
-            editTitle.Text = entry.Id == 0 ? "新增支票" : $"編輯支票 #{entry.Id}";
+            editTitle.Text = !available ? "選擇銀行版型" : entry.Id == 0 ? "新增支票" : $"編輯支票 #{entry.Id}";
             fields.Children.Clear();
             inputs.Clear();
             amount = null;
@@ -287,6 +316,12 @@ internal sealed partial class WorkbenchWindow : Window
             stubPayee = null;
             suggestedStubPayee = entry.Id == 0 && entry.StubPayee.Length == 0 ? entry.Payee : null;
             words = null;
+            if (!available)
+                fields.Children.Add(new TextBlock
+                {
+                    Text = "請選擇版型，或從「管理版型」匯入版型。也可以開啟已儲存的支票紀錄。",
+                    TextWrapping = TextWrapping.Wrap, Classes = { "secondary" }
+                });
             var hasConversion = definitions.Any(d => d.Kind == FieldKind.Amount)
                 && definitions.Any(d => d.Kind == FieldKind.Words);
             whole = hasConversion ? new CheckBox { Content = "加上「整」", IsChecked = entry.Whole } : null;
@@ -379,22 +414,22 @@ internal sealed partial class WorkbenchWindow : Window
                     }
                     if (definition.Kind == FieldKind.Amount && whole is { } wholeOption)
                     {
-                        var convert = new DockPanel();
+                        var convert = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
                         var convertButton = Command("重算中文金額", "↻", RecalculateAmount);
                         KeyboardShortcuts.SetHint(convertButton, AmountShortcut, letter: 'R');
                         AutomationProperties.SetName(wholeOption, "加上「整」");
                         KeyboardShortcuts.SetHint(wholeOption, WholeShortcut, letter: 'W');
                         convertButton.Margin = new Thickness(8, 0, 0, 0);
-                        DockPanel.SetDock(convertButton, Dock.Right);
-                        convert.Children.Add(convertButton);
+                        Grid.SetColumn(convertButton, 2);
                         wholeOption.IsCheckedChanged += (_, _) =>
                         {
                             if (!loading && ReferenceEquals(whole, wholeOption)) ConvertAmount();
                         };
                         wholeOption.Margin = new Thickness(10, 0, 0, 0);
-                        DockPanel.SetDock(wholeOption, Dock.Right);
-                        convert.Children.Add(wholeOption);
+                        Grid.SetColumn(wholeOption, 1);
                         convert.Children.Add(editor);
+                        convert.Children.Add(wholeOption);
+                        convert.Children.Add(convertButton);
                         field.Children.Add(convert);
                     }
                     else field.Children.Add(editor);
@@ -507,16 +542,47 @@ internal sealed partial class WorkbenchWindow : Window
 
     private void RefreshHistory()
     {
-        var records = store.Search(search.Text ?? "");
-        UpdateArchive(records, !string.IsNullOrWhiteSpace(search.Text));
+        var (records, count, page) = store.SearchPage(historyFilter, historyPage, HistoryPageSize);
+        historyPage = page;
+        UpdateArchive(records, count);
     }
 
     private Task Find()
     {
         archiveTab.IsChecked = true;
+        historyFilter = search.Text?.Trim() ?? "";
+        historyPage = 0;
         RefreshHistory();
         Status("");
         return Task.CompletedTask;
+    }
+
+    private Task ChangeHistoryPage(int step)
+    {
+        historyPage += step;
+        RefreshHistory();
+        var pageButton = step < 0 ? previousPage : nextPage;
+        focusAfterAction = historyPagination.IsVisible && pageButton.IsEnabled ? pageButton
+            : history.IsVisible ? history : search;
+        return Task.CompletedTask;
+    }
+
+    private async Task DeleteRecord()
+    {
+        if (history.SelectedItem is not Cheque entry) return;
+        var deletingOpenRecord = current.Id == entry.Id;
+        var note = deletingOpenRecord && dirty ? " 目前尚未儲存的變更也會一併捨棄。" : "";
+        if (!await Ask("刪除支票紀錄", $"要刪除紀錄 #{entry.Id} 嗎？刪除後無法復原。{note}", "刪除", "取消")) return;
+
+        var deleted = store.Delete(entry.Id);
+        if (deletingOpenRecord)
+        {
+            if (IsArchivedLayout) await SelectStartupTemplate();
+            else ShowEntry(new Cheque { TemplateId = current.TemplateId }, layout, inputs.Keys.ToArray());
+        }
+        RefreshHistory();
+        focusAfterAction = history.IsVisible ? history : search;
+        Status(deleted ? $"已刪除紀錄 #{entry.Id}。" : $"找不到紀錄 #{entry.Id}，可能已被刪除。");
     }
 
     private Task RecalculateAmount()
@@ -530,7 +596,7 @@ internal sealed partial class WorkbenchWindow : Window
     private async Task New()
     {
         if (!await CanDiscard()) return;
-        if (IsArchivedLayout) await Select(new Cheque());
+        if (IsArchivedLayout) await SelectStartupTemplate();
         else ShowEntry(new Cheque { TemplateId = current.TemplateId }, layout, inputs.Keys.ToArray());
         global::Avalonia.Threading.Dispatcher.UIThread.Post(FocusEditor);
         Status("新增支票。");
@@ -603,7 +669,7 @@ internal sealed partial class WorkbenchWindow : Window
                 scanPreview: guide);
             await preview.ShowDialog(this);
             if (preview.SelectedPrinter is { } printer) selectedPrinter = printer;
-            Status("");
+            Status(preview.HasSubmittedPrint ? "已送到列印佇列。" : "");
         }
         finally { temporary.Delete(recursive: true); }
     }
@@ -624,6 +690,7 @@ internal sealed partial class WorkbenchWindow : Window
     {
         var saved = store.Save(BuildEntry());
         ShowEntry(saved, layout, inputs.Keys.ToArray());
+        historyPage = 0;
         RefreshHistory();
         Status($"已儲存紀錄 #{saved.Id}");
         return Task.CompletedTask;
@@ -696,23 +763,29 @@ internal sealed partial class WorkbenchWindow : Window
 
     private async Task DeleteTemplate()
     {
-        if (!CanDeleteTemplate || !await CanDiscard()) return;
-        var name = current.TemplateId;
+        if (!CanManageTemplate || !await CanDiscard()) return;
+        var name = DisplayName(current.TemplateId);
         if (!await Ask("移除銀行版型", $"要從清單移除「{name}」嗎？已儲存的支票仍可使用這個版型補印。", "移除", "取消")) return;
 
-        var defaultLayout = LayoutFor("");
-        ReportField[] definitions;
-        try { definitions = await ReportClient.Inputs(defaultLayout); }
-        catch (InvalidOperationException) when (defaultLayout.Length > 0)
+        Directory.CreateDirectory(ArchivedLibrary);
+        var archived = Path.Combine(ArchivedLibrary, name + ".lrf");
+        if (layout.Length > 0)
+            File.Move(layout, archived);
+        else
         {
-            defaultLayout = "";
-            definitions = await ReportClient.Inputs(defaultLayout);
+            var staged = Path.Combine(ArchivedLibrary, $".{Guid.NewGuid():N}.lrf");
+            try
+            {
+                await ReportClient.Run("copy", "", destination: staged);
+                File.Move(staged, archived);
+            }
+            finally { File.Delete(staged); }
         }
 
-        Directory.CreateDirectory(ArchivedLibrary);
-        File.Move(layout, Path.Combine(ArchivedLibrary, name + ".lrf"));
-        ShowEntry(new Cheque(), defaultLayout, definitions);
         ListTemplates();
+        await SelectStartupTemplate();
+        if (DisplayName(PortableData.ReadDefaultTemplate(folder)) == name)
+            PortableData.SaveDefaultTemplate(folder, current.TemplateId);
         Status($"已從銀行版型清單移除「{name}」。");
     }
 

@@ -66,8 +66,10 @@ type
   private
     FPaperWidth, FPaperHeight: Integer;
     FPaperLabel: string;
+    FShowScan: Boolean;
   public
     constructor Create(Page: TfrPage; Scan: TGraphic; const Paper: TChequePaper; Placement: PScanPlacement); reintroduce;
+    procedure SetScanVisible(Shown: Boolean);
     procedure Draw(ACanvas: TCanvas); override;
     function PointInView(AX, AY: Integer): Boolean; override;
     function FindAlignSide(const Vert: Boolean; const Value: Integer; out Found: Integer): Boolean; override;
@@ -102,6 +104,16 @@ const
     ('DATE','PAYEE','AMOUNT','WORDS','STUB_DATE','STUB_PAYEE','MEMO');
   CommonLabels: array[ikChequeDate..ikMemo] of string =
     ('支票日期','支票抬頭','金額（新臺幣元）','中文金額','存根日期','存根抬頭','存根備註');
+
+function DesignerFieldName(View: TfrView): string;
+var Legacy: TChequeField;
+begin
+  for Legacy := Low(Legacy) to High(Legacy) do
+    if SameText(View.Name,Fields[Legacy].Name) then Exit(Fields[Legacy].LabelText);
+  if (View is TfrMemoView) and SameText(Copy(View.Name,1,6),'INPUT_') and (View.Memo.Count > 0) then
+    Exit(Trim(View.Memo[0]));
+  Result := View.Name;
+end;
 
 function UsesFastReportFormat(const Tag: string): Boolean;
 begin
@@ -860,6 +872,7 @@ begin
   Restrictions := [lrrDontModify,lrrDontMove,lrrDontSize,lrrDontDelete];
   Visible := False;
   Stretched := True;
+  FShowScan := Assigned(Scan);
   KeepAspect := not (Scan is TPortableNetworkGraphic);
   if Paper.Code = 256 then
   begin
@@ -872,11 +885,16 @@ begin
   Page.Objects.Insert(0,Self);
 end;
 
+procedure TScanGuide.SetScanVisible(Shown: Boolean);
+begin
+  FShowScan := Shown;
+end;
+
 procedure TScanGuide.Draw(ACanvas: TCanvas);
 var Border: TRect;
 begin
   if DocMode <> dmDesigning then Exit;
-  if Assigned(Picture.Graphic) then inherited Draw(ACanvas);
+  if FShowScan and Assigned(Picture.Graphic) then inherited Draw(ACanvas);
   if FPaperLabel = '' then Exit;
   Border := Bounds(OffsX,OffsY,Round(FPaperWidth*ScaleX),Round(FPaperHeight*ScaleY));
   with ACanvas do
@@ -953,7 +971,9 @@ begin
     if frDesigner is TfrDesignerForm then
     begin
       WheelZoom := TReportDesignerZoom.Create(TfrDesignerForm(frDesigner));
-      Components := TReportDesignerComponents.Create(TfrDesignerForm(frDesigner));
+      if Assigned(Scan) and Assigned(Guide) then
+        Components := TReportDesignerComponents.Create(TfrDesignerForm(frDesigner),@DesignerFieldName,@Guide.SetScanVisible)
+      else Components := TReportDesignerComponents.Create(TfrDesignerForm(frDesigner),@DesignerFieldName);
     end;
     Report.DesignReport;
   finally

@@ -37,6 +37,7 @@ try
             await VerifyForm(folder.FullName);
             await VerifyPreview(folder.FullName);
             await VerifyTemplateDeletion(Path.Combine(folder.FullName, "template-deletion"));
+            await VerifyRecordPagination(Path.Combine(folder.FullName, "record-pagination"));
             VerifyScanAlignment();
             completed = true;
         }
@@ -117,6 +118,9 @@ static async Task VerifyPreview(string folder)
     var close = Named<Button>(window, "關閉預覽");
     var details = Named<global::Avalonia.Controls.Primitives.ToggleButton>(window, "套印內容");
     var direct = Named<CheckBox>(window, "直接列印");
+    var autoClose = Named<CheckBox>(window, "列印後自動關閉");
+    Require(window, autoClose.IsChecked == true && AutomationProperties.GetAcceleratorKey(autoClose) == "Alt+W"
+        && autoClose.Parent is Control settingsGrid && autoClose.Bounds.Right <= settingsGrid.Bounds.Width);
     var color = Named<ComboBox>(window, "色彩");
     var media = Named<ComboBox>(window, "紙張種類");
     var tray = Named<ComboBox>(window, "紙匣");
@@ -192,7 +196,9 @@ static async Task VerifyPreview(string folder)
     Press(shortcutHelp, Key.Escape);
     Press(window, Key.P, KeyModifiers.Control);
     Require(window, calls == 1 && printedTo is otherPrinter && HasText(window, "已取消列印。")
-        && submittedSettings == new PrintSettings(false, "", "", ""));
+        && submittedSettings == new PrintSettings(false, "", "", "") && window.IsVisible && !window.HasSubmittedPrint);
+    Press(window, Key.W, KeyModifiers.Alt);
+    Require(window, autoClose.IsChecked == false);
     Press(window, Key.D, KeyModifiers.Alt);
     Require(window, direct.IsChecked == true);
     color.SelectedIndex = 1;
@@ -209,7 +215,8 @@ static async Task VerifyPreview(string folder)
     Require(window, sheet.Width == originalWidth && stock.Width > sheet.Width && Canvas.GetLeft(sheet) == 0);
     window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Alt);
     Require(window, calls == 2 && printedTo is otherPrinter && window.SelectedPrinter is defaultPrinter
-        && submittedSettings == new PrintSettings(true, "mono", "280", "257", "8"));
+        && submittedSettings == new PrintSettings(true, "mono", "280", "257", "8")
+        && window.IsVisible && window.HasSubmittedPrint);
     Require(window, !tray.IsEnabled && tray.SelectedIndex == 0
         && !paperSize.IsEnabled && paperSize.SelectedItem is PrinterPaper { Key: "" });
     await SelectSingleKey(window, "p");
@@ -217,6 +224,36 @@ static async Task VerifyPreview(string folder)
         && submittedSettings == new PrintSettings(true, "mono", "", ""));
     Press(window, Key.Escape);
     Require(window, !window.IsVisible);
+
+    foreach (var directPrint in new[] { false, true })
+    {
+        var completed = new TaskCompletionSource<PrintResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var preview = new PrintPreviewWindow("合作金庫", page, bitmap,
+            new PrinterCatalog([defaultPrinter], defaultPrinter), defaultPrinter, (_, _, settings) =>
+            {
+                if (settings.Direct != directPrint)
+                    return Task.FromException<PrintResult>(new InvalidOperationException("列印模式不符"));
+                if (++attempts == 1)
+                    return Task.FromException<PrintResult>(new InvalidOperationException("無法送出測試列印"));
+                return completed.Task;
+            }, _ => Task.FromResult(new PrinterOptions([], [])));
+        preview.Show();
+        await Task.Delay(30);
+        var checkbox = Named<CheckBox>(preview, "列印後自動關閉");
+        Require(preview, checkbox.IsChecked == true);
+        Named<CheckBox>(preview, "直接列印").IsChecked = directPrint;
+        Click(preview, "列印");
+        Require(preview, preview.IsVisible && checkbox.IsEnabled && !preview.HasSubmittedPrint
+            && HasText(preview, "無法送出測試列印"));
+        Click(preview, "列印");
+        Require(preview, preview.IsVisible && !checkbox.IsEnabled);
+        preview.Close();
+        Require(preview, preview.IsVisible);
+        completed.SetResult(new PrintResult(true, otherPrinter));
+        for (var attempt = 0; attempt < 50 && preview.IsVisible; attempt++) await Task.Delay(10);
+        Require(preview, !preview.IsVisible && preview.HasSubmittedPrint && preview.SelectedPrinter == otherPrinter);
+    }
 
     var preset = new PrintPreferences(otherPrinter, new PrintSettings(true, "", "514", "4"));
     preset.Save(folder);
@@ -328,7 +365,7 @@ static async Task VerifyTemplateDeletion(string folder)
     var manage = Named<Button>(window, "管理版型");
     var menu = (MenuFlyout)manage.Flyout!;
     var remove = MenuCommand(menu, "版型檔案", "移除目前版型…");
-    Require(window, !remove.IsEnabled);
+    Require(window, remove.IsEnabled);
     bank.SelectedItem = template;
     await Ready(window);
     Require(window, remove.IsEnabled);
@@ -358,7 +395,7 @@ static async Task VerifyTemplateDeletion(string folder)
     Click(confirmation, "移除");
     await Ready(window);
     Require(window, !File.Exists(active) && File.ReadAllBytes(archived).SequenceEqual(original)
-        && !bank.Items.Contains(template) && bank.SelectedItem is "合作金庫" && !remove.IsEnabled);
+        && !bank.Items.Contains(template) && bank.SelectedItem is "合作金庫" && remove.IsEnabled);
     window.Close();
 
     var reopened = new WorkbenchWindow(folder);
@@ -382,7 +419,74 @@ static async Task VerifyTemplateDeletion(string folder)
     Press(reopened, Key.N, KeyModifiers.Control);
     await Ready(reopened);
     Require(reopened, bank.SelectedItem is "合作金庫" && string.IsNullOrEmpty(Amount(reopened).Text));
+    var legacy = store.Save(new Cheque { Payee = "預設版型舊紀錄", Amount = 100, ChequeDate = "2026-12-09" });
+    Press(reopened, Key.F, KeyModifiers.Control | KeyModifiers.Shift);
+    Press(reopened, Key.Delete, KeyModifiers.Control | KeyModifiers.Shift);
+    confirmation = reopened.OwnedWindows.Single(dialog => dialog.Title == "移除銀行版型");
+    Click(confirmation, "移除");
+    await Ready(reopened);
+    Require(reopened, bank.ItemCount == 0 && bank.SelectedItem is null &&
+        File.Exists(Path.Combine(folder, "templates", PortableData.ArchivedTemplates, "合作金庫.lrf"))
+        && !Action(reopened, "儲存紀錄").IsEffectivelyEnabled);
     reopened.Close();
+
+    var empty = new WorkbenchWindow(folder);
+    empty.Show();
+    await Ready(empty);
+    bank = Named<ComboBox>(empty, "銀行版型");
+    Require(empty, bank.ItemCount == 0 && !Action(empty, "儲存紀錄").IsEffectivelyEnabled);
+    var archive = Named<ListBox>(empty, "支票紀錄");
+    archive.SelectedItem = archive.Items.OfType<Cheque>().Single(record => record.Id == legacy.Id);
+    Click(empty, "開啟這筆紀錄");
+    await Ready(empty);
+    Require(empty, bank.PlaceholderText == "合作金庫（已刪除）"
+        && Named<TextBox>(empty, "支票抬頭").Text == "預設版型舊紀錄");
+    Press(empty, Key.P, KeyModifiers.Control);
+    for (var attempt = 0; attempt < 300 && empty.OwnedWindows.Count == 0; attempt++)
+        await Task.Delay(20);
+    var legacyPreview = empty.OwnedWindows.OfType<PrintPreviewWindow>().Single();
+    Require(legacyPreview, HasText(legacyPreview, "預設版型舊紀錄"));
+    Press(legacyPreview, Key.Escape);
+    await Ready(empty);
+    empty.Close();
+}
+
+static async Task VerifyRecordPagination(string folder)
+{
+    Directory.CreateDirectory(folder);
+    var store = new ChequeStore(Path.Combine(folder, "cheques.sqlite3"));
+    for (var index = 1; index <= 21; index++)
+        store.Save(new Cheque { Payee = $"測試紀錄 {index:00}", Amount = index, ChequeDate = "2026-12-09" });
+    var window = new WorkbenchWindow(folder);
+    window.Show();
+    await Ready(window);
+    var archive = Named<ListBox>(window, "支票紀錄");
+    var previous = Action(window, "上一頁");
+    var next = Action(window, "下一頁");
+    Require(window, archive.ItemCount == 20 && ((Cheque)archive.Items[0]!).Id == 21
+        && HasText(window, "共 21 筆") && HasText(window, "第 1／2 頁") && !previous.IsEnabled && next.IsEnabled);
+    Click(window, "下一頁");
+    Require(window, archive.ItemCount == 1 && ((Cheque)archive.Items[0]!).Id == 1
+        && HasText(window, "第 2／2 頁") && previous.IsEnabled && !next.IsEnabled);
+    Click(window, "上一頁");
+    Require(window, archive.ItemCount == 20 && HasText(window, "第 1／2 頁"));
+    Click(window, "下一頁");
+    archive.SelectedIndex = 0;
+    Click(window, "刪除紀錄…");
+    var confirm = window.OwnedWindows.Single(dialog => dialog.Title == "刪除支票紀錄");
+    Click(confirm, "取消");
+    await Ready(window);
+    Require(window, store.Search("").Count == 21 && archive.ItemCount == 1);
+    Click(window, "刪除紀錄…");
+    confirm = window.OwnedWindows.Single(dialog => dialog.Title == "刪除支票紀錄");
+    Click(confirm, "刪除");
+    await Ready(window);
+    Require(window, store.Search("").Count == 20 && store.Search("測試紀錄 01").Count == 0
+        && archive.ItemCount == 20 && !next.IsEffectivelyVisible && !previous.IsEffectivelyVisible);
+    Named<TextBox>(window, "搜尋支票紀錄").Text = "測試紀錄 21";
+    Click(window, "搜尋");
+    Require(window, archive.ItemCount == 1 && ((Cheque)archive.Items[0]!).Id == 21 && HasText(window, "共 1 筆"));
+    window.Close();
 }
 
 static async Task VerifyForm(string folder)
@@ -401,6 +505,7 @@ static async Task VerifyForm(string folder)
     Require(window, HasText(window, "新增支票。"));
     await Task.Delay(40);
 
+    VerifyTabOrder(window);
     var payee = Named<TextBox>(window, "支票抬頭");
     var stub = Named<TextBox>(window, "存根抬頭");
     payee.Focus();
@@ -637,6 +742,36 @@ static async Task VerifyDownloadProgress()
     }
 }
 
+static void VerifyTabOrder(Window window)
+{
+    string[] expected = ["銀行版型", "管理版型", "說明", "支票日期", "支票抬頭", "金額（新臺幣元）",
+        "加上「整」", "重算中文金額", "中文金額", "存根日期", "存根抬頭", "存根備註",
+        "新增支票", "儲存紀錄", "直接列印", "預覽與列印", "搜尋支票紀錄", "搜尋"];
+    var targets = expected.Select(label => Named<Control>(window, label)).ToArray();
+    List<string> Traverse(Control start, RawInputModifiers modifiers)
+    {
+        start.Focus();
+        var result = new List<string>();
+        for (var step = 0; step < 44; step++)
+        {
+            if (window.FocusManager?.GetFocusedElement() is Control focused)
+            {
+                var ancestors = focused.GetVisualAncestors().Append(focused);
+                var index = Array.FindIndex(targets, target => ancestors.Contains(target));
+                if (index >= 0 && result.LastOrDefault() != expected[index]) result.Add(expected[index]);
+                if (result.Count == expected.Length) break;
+            }
+            window.KeyPressQwerty(PhysicalKey.Tab, modifiers);
+        }
+        return result;
+    }
+
+    var forward = Traverse(targets[0], RawInputModifiers.None);
+    var backward = Traverse(targets[^1], RawInputModifiers.Shift);
+    if (!forward.SequenceEqual(expected) || !backward.SequenceEqual(expected.Reverse()))
+        throw new InvalidOperationException($"Unexpected Tab order: {string.Join(" | ", forward)} / {string.Join(" | ", backward)}");
+}
+
 static void Press(Window window, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
     window.RaiseEvent(new KeyEventArgs
     {
@@ -704,7 +839,7 @@ static void Click(Window window, string label) =>
 static async Task Ready(Window window)
 {
     var attempts = OperatingSystem.IsLinux() ? 600 : 200;
-    for (var attempt = 0; attempt < attempts && !Action(window, "新增支票").IsEffectivelyEnabled; attempt++)
+    for (var attempt = 0; attempt < attempts && !Action(window, "管理版型").IsEffectivelyEnabled; attempt++)
         await Task.Delay(20);
 }
 
