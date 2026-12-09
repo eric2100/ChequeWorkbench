@@ -219,6 +219,9 @@ static async Task VerifyPreview(string folder)
 
     var preset = new PrintPreferences(otherPrinter, new PrintSettings(true, "", "514", "4"));
     preset.Save(folder);
+    var layout = Path.Combine(folder, "cheque.lrf");
+    var layoutPreset = preset with { Settings = preset.Settings with { Paper = "197" } };
+    layoutPreset.SaveForLayout(layout);
     var customPage = page with { PaperCode = 256, Width10 = 850, Height10 = 2280 };
     var withDefaults = new PrintPreviewWindow("合作金庫", customPage, bitmap,
         new PrinterCatalog([defaultPrinter, otherPrinter], defaultPrinter), defaultPrinter, (_, printerName, settings) =>
@@ -227,21 +230,23 @@ static async Task VerifyPreview(string folder)
         submittedSettings = settings;
         return Task.FromResult(new PrintResult(false, null));
     }, _ => Task.FromResult(new PrinterOptions([new("514", "厚紙1")], [new("4", "紙盤5(手送)")],
-        [new("9", "A4", 2100, 2970)])),
-        defaults: PrintPreferences.Load(folder), saveDefaults: preferences => preferences.Save(folder));
+        [new("9", "A4", 2100, 2970), new("197", "支票", 890, 2300)])),
+        defaults: PrintPreferences.LoadForLayout(layout), saveDefaults: preferences => preferences.SaveForLayout(layout));
     withDefaults.Show();
     await Task.Delay(40);
     Require(withDefaults, withDefaults.SelectedPrinter == otherPrinter
         && Named<CheckBox>(withDefaults, "直接列印").IsChecked == true
         && (Named<ComboBox>(withDefaults, "紙張種類").SelectedItem as PrinterChoice)?.Key == "514"
         && (Named<ComboBox>(withDefaults, "紙匣").SelectedItem as PrinterChoice)?.Key == "4"
-        && HasText(withDefaults, "自訂紙張 · 85 × 228 mm"));
+        && (Named<ComboBox>(withDefaults, "紙張尺寸").SelectedItem as PrinterPaper)?.Key == "197"
+        && HasText(withDefaults, "列印紙張 · 89 × 230 mm"));
     Press(withDefaults, Key.P, KeyModifiers.Control);
-    Require(withDefaults, printedTo == otherPrinter && submittedSettings == preset.Settings);
+    Require(withDefaults, printedTo == otherPrinter && submittedSettings == layoutPreset.Settings);
     Named<CheckBox>(withDefaults, "直接列印").IsChecked = false;
     Named<ComboBox>(withDefaults, "紙張尺寸").SelectedIndex = 1;
     Click(withDefaults, "設為預設");
-    Require(withDefaults, PrintPreferences.Load(folder) == preset with { Settings = preset.Settings with { Direct = false } });
+    Require(withDefaults, PrintPreferences.LoadForLayout(layout) == preset with { Settings = preset.Settings with { Direct = false, Paper = "9" } }
+        && PrintPreferences.Load(folder) == preset);
     Named<ComboBox>(withDefaults, "印表機").SelectedItem = defaultPrinter;
     Require(withDefaults, Named<ComboBox>(withDefaults, "紙張種類").SelectedIndex == 0
         && Named<ComboBox>(withDefaults, "紙匣").SelectedIndex == 0

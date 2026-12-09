@@ -539,10 +539,14 @@ internal sealed partial class WorkbenchWindow : Window
     private async Task DirectPrint()
     {
         var entry = BuildEntry();
-        Status("正在開啟列印對話框…");
+        var printingLayout = layout;
+        var preset = PrintPreferences.LoadForLayout(ScanLayout(entry.TemplateId));
         var catalog = await ReadPrinters();
-        var result = await ReportClient.Print(layout, entry, TryGetPlatformHandle()?.Handle ?? IntPtr.Zero,
-            catalog is null ? null : selectedPrinter);
+        if (preset is not null && catalog?.Printers.Contains(preset.Printer, StringComparer.Ordinal) != true)
+            throw new InvalidOperationException("找不到這個版型的預設印表機，請在列印預覽中重新選擇。");
+        Status(preset?.Settings.Direct == true ? "正在送出列印…" : "正在開啟列印對話框…");
+        var result = await ReportClient.Print(printingLayout, entry, TryGetPlatformHandle()?.Handle ?? IntPtr.Zero,
+            preset?.Printer ?? (catalog is null ? null : selectedPrinter), preset?.Settings);
         if (result.Printed && result.Printer is { Length: > 0 } actualPrinter) selectedPrinter = actualPrinter;
         Status(result.Printed ? "已送到列印佇列。" : "已取消列印。");
     }
@@ -575,6 +579,7 @@ internal sealed partial class WorkbenchWindow : Window
     private async Task ShowPrintPreview()
     {
         var entry = BuildEntry();
+        var preferencesLayout = ScanLayout(entry.TemplateId);
         var temporary = Directory.CreateTempSubdirectory("ChequePreview-");
         try
         {
@@ -593,7 +598,8 @@ internal sealed partial class WorkbenchWindow : Window
             using var guide = PreviewGuide(ChequeScan.AttachedTo(ScanLayout(entry.TemplateId)), bitmap);
             var preview = new PrintPreviewWindow(DisplayName(entry.TemplateId), page, bitmap, catalog, selectedPrinter,
                 (owner, printer, settings) => ReportClient.Print(previewLayout, entry, owner, printer, settings),
-                defaults: PrintPreferences.Load(folder), saveDefaults: preferences => preferences.Save(folder),
+                defaults: PrintPreferences.LoadForLayout(preferencesLayout) ?? PrintPreferences.Load(folder),
+                saveDefaults: preferences => preferences.SaveForLayout(preferencesLayout),
                 scanPreview: guide);
             await preview.ShowDialog(this);
             if (preview.SelectedPrinter is { } printer) selectedPrinter = printer;

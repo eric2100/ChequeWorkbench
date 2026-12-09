@@ -53,7 +53,8 @@ internal static class PortableData
 
             foreach (var source in Directory.EnumerateFiles(previous, "cheque*.lrf*")
                 .Where(path => path.EndsWith(".lrf", StringComparison.OrdinalIgnoreCase)
-                    || path.EndsWith(".lrf.bak", StringComparison.OrdinalIgnoreCase)))
+                    || path.EndsWith(".lrf.bak", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".lrf" + PrintPreferences.LayoutSuffix, StringComparison.OrdinalIgnoreCase)))
                 File.Copy(source, Path.Combine(stage, Path.GetFileName(source)));
 
             var defaultScan = ChequeScan.AttachedTo(Path.Combine(previous, "cheque.lrf"));
@@ -73,7 +74,8 @@ internal static class PortableData
                 var templates = Directory.CreateDirectory(Path.Combine(stage, subdirectory));
                 foreach (var source in Directory.EnumerateFiles(previousTemplates).Where(path =>
                     path.EndsWith(".lrf", StringComparison.OrdinalIgnoreCase)
-                    || path.EndsWith(".lrf" + ChequeScan.Suffix, StringComparison.OrdinalIgnoreCase)))
+                    || path.EndsWith(".lrf" + ChequeScan.Suffix, StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".lrf" + PrintPreferences.LayoutSuffix, StringComparison.OrdinalIgnoreCase)))
                     File.Copy(source, Path.Combine(templates.FullName, Path.GetFileName(source)));
             }
 

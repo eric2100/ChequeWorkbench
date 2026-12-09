@@ -43,6 +43,7 @@ internal sealed class PrintPreviewWindow : Window
     private readonly ComboBox tray = new() { MaxDropDownHeight = 360 };
     private readonly CheckBox direct = new() { Content = "直接列印", MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBlock feedback = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock paperDimensions = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock scale = new() { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border detailPane = new() { Classes = { "paper", "rule" } };
     private readonly Button print = new() { Classes = { "command", "primary" } };
@@ -175,7 +176,7 @@ internal sealed class PrintPreviewWindow : Window
         if (saveDefaults is not null)
         {
             AutomationProperties.SetName(save, "設為預設");
-            AutomationProperties.SetHelpText(save, "儲存目前的印表機、色彩、紙張種類、紙匣及直接列印設定。");
+            AutomationProperties.SetHelpText(save, "儲存這個版型的印表機、色彩、紙張尺寸、紙張種類、紙匣及直接列印設定。");
             save.Click += (_, _) => SaveDefaults();
             save.Margin = new Thickness(0, 0, 12, 0);
             DockPanel.SetDock(save, Dock.Left);
@@ -303,14 +304,8 @@ internal sealed class PrintPreviewWindow : Window
         printerField.Children.Add(label);
         Grid.SetColumn(printer, 1);
         printerField.Children.Add(printer);
-        var size = new TextBlock
-        {
-            Text = $"{(page.PaperCode switch { 8 => "A3", 9 or 10 => "A4", 11 => "A5", 1 => "Letter", 5 => "Legal",
-                <= 0 or > 118 => "自訂紙張", _ => "報表紙張" })} · {page.Width10 / 10d:0.#} × {page.Height10 / 10d:0.#} mm",
-            Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap
-        };
-        AutomationProperties.SetName(size, $"報表紙張寬 {page.Width10 / 10d:0.#} 毫米，長 {page.Height10 / 10d:0.#} 毫米");
-        var report = new StackPanel { Spacing = 2, Children = { bankName, size }, VerticalAlignment = VerticalAlignment.Center };
+        UpdatePaperDimensions();
+        var report = new StackPanel { Spacing = 2, Children = { bankName, paperDimensions }, VerticalAlignment = VerticalAlignment.Center };
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,2*"), ColumnSpacing = 16 };
         heading.ColumnDefinitions[1].MaxWidth = 440;
         heading.Children.Add(report);
@@ -354,7 +349,11 @@ internal sealed class PrintPreviewWindow : Window
             return label;
         });
         SetPaperChoices([], "請先選擇印表機。");
-        paperSize.SelectionChanged += (_, _) => ResizePage();
+        paperSize.SelectionChanged += (_, _) =>
+        {
+            UpdatePaperDimensions();
+            ResizePage();
+        };
         foreach (var (control, name) in new[] { (paperSize, "紙張尺寸"), (color, "色彩"), (media, "紙張種類"), (tray, "紙匣") })
         {
             var label = new TextBlock { Text = name };
@@ -418,9 +417,11 @@ internal sealed class PrintPreviewWindow : Window
             {
                 var mediaAvailable = SelectChoice(media, settings.Media);
                 var trayAvailable = SelectChoice(tray, settings.Tray);
-                direct.IsChecked = settings.Direct && mediaAvailable && trayAvailable;
-                if (!mediaAvailable || !trayAvailable)
-                    feedback.Text = "先前儲存的紙匣或紙張種類已無法使用，請重新選擇。";
+                var paperAvailable = string.IsNullOrEmpty(settings.Paper)
+                    || SelectPaperSize(settings.Paper);
+                direct.IsChecked = settings.Direct && mediaAvailable && trayAvailable && paperAvailable;
+                if (!mediaAvailable || !trayAvailable || !paperAvailable)
+                    feedback.Text = "先前儲存的紙張尺寸、種類或紙匣已無法使用，請重新選擇。";
             }
         }
         catch (Exception error)
@@ -461,7 +462,7 @@ internal sealed class PrintPreviewWindow : Window
     private void SaveDefaults()
     {
         if (!save.IsEnabled || saveDefaults is null || SelectedPrinter is not { } name) return;
-        var preferences = new PrintPreferences(name, CurrentSettings() with { Paper = "" });
+        var preferences = new PrintPreferences(name, CurrentSettings());
         try
         {
             saveDefaults(preferences);
@@ -494,6 +495,33 @@ internal sealed class PrintPreviewWindow : Window
         paperSize.IsEnabled = !printing && choices.Length > 0;
         AutomationProperties.SetHelpText(paperSize, help);
         ToolTip.SetTip(paperSize, help);
+    }
+
+    private bool SelectPaperSize(string key)
+    {
+        foreach (var item in paperSize.Items)
+        {
+            if (item is not PrinterPaper paper || paper.Key != key) continue;
+            paperSize.SelectedItem = paper;
+            return true;
+        }
+        return false;
+    }
+
+    private void UpdatePaperDimensions()
+    {
+        var label = page.PaperCode switch { 8 => "A3", 9 or 10 => "A4", 11 => "A5", 1 => "Letter", 5 => "Legal",
+            <= 0 or > 118 => "自訂紙張", _ => "報表紙張" };
+        var width10 = page.Width10;
+        var height10 = page.Height10;
+        if (paperSize.SelectedItem is PrinterPaper { Key.Length: > 0 } stock)
+        {
+            label = "列印紙張";
+            width10 = page.Landscape ? stock.Height10 : stock.Width10;
+            height10 = page.Landscape ? stock.Width10 : stock.Height10;
+        }
+        paperDimensions.Text = $"{label} · {width10 / 10d:0.#} × {height10 / 10d:0.#} mm";
+        AutomationProperties.SetName(paperDimensions, $"{label}寬 {width10 / 10d:0.#} 毫米，長 {height10 / 10d:0.#} 毫米");
     }
 
     private Control CreateToolbar()

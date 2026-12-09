@@ -87,6 +87,7 @@ const
   RasterScale = 4;
   FastReportA4Width = 210 / 25.4 * 96;
   FastReportA4Height = 297 / 25.4 * 96;
+  CoopOffsetMM = 8;
   InputKinds: array[TChequeField] of TInputKind =
     (ikStubDate,ikStubPayee,ikAmount,ikMemo,ikChequeDate,ikPayee,ikWords,ikAmount);
   CommonKeys: array[ikChequeDate..ikMemo] of string =
@@ -249,6 +250,7 @@ var
   Page: TfrPage;
   Field: TChequeField;
   View: TfrPictureView;
+  OffsetY: Integer;
   ScaleX, ScaleY: Double;
 begin
   if Template <> '' then
@@ -264,6 +266,8 @@ begin
   Page.UseMargins := True;
   ScaleX := Page.PrnInfo.PgW / FastReportA4Width;
   ScaleY := Page.PrnInfo.PgH / FastReportA4Height;
+  // The cheque is fed in portrait, so right on the readable cheque is down the page.
+  OffsetY := Round(CoopOffsetMM * Page.PrnInfo.PgH / 297);
   for Field := Low(Field) to High(Field) do
   begin
     View := TfrPictureView.Create(Page);
@@ -271,7 +275,7 @@ begin
     begin
       View.Name := Name;
       View.Tag := OriginalFormatTag;
-      View.SetBounds(Round(X*ScaleX),Round(Y*ScaleY),Round((X+W)*ScaleX)-Round(X*ScaleX),
+      View.SetBounds(Round(X*ScaleX),Round(Y*ScaleY)+OffsetY,Round((X+W)*ScaleX)-Round(X*ScaleX),
         Round((Y+H)*ScaleY)-Round(Y*ScaleY));
       if DesignMode then DrawTextField(View,Page,LabelText);
     end;

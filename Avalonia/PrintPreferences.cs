@@ -8,11 +8,15 @@ namespace ChequeWorkbench.Avalonia;
 internal sealed record PrintPreferences(string Printer, PrintSettings Settings)
 {
     public const string FileName = "print-defaults.json";
+    public const string LayoutSuffix = ".print-defaults.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public static PrintPreferences? Load(string folder)
+    public static PrintPreferences? Load(string folder) => Read(Path.Combine(folder, FileName));
+
+    public static PrintPreferences? LoadForLayout(string layout) => Read(layout + LayoutSuffix);
+
+    private static PrintPreferences? Read(string path)
     {
-        var path = Path.Combine(folder, FileName);
         if (!File.Exists(path)) return null;
         try
         {
@@ -26,9 +30,12 @@ internal sealed record PrintPreferences(string Printer, PrintSettings Settings)
         }
     }
 
-    public void Save(string folder)
+    public void Save(string folder) => Write(Path.Combine(folder, FileName));
+
+    public void SaveForLayout(string layout) => Write(layout + LayoutSuffix);
+
+    private void Write(string path)
     {
-        var path = Path.Combine(folder, FileName);
         var pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
